@@ -31,18 +31,6 @@ interface Account {
 
 const demoCredentials = [
   {
-    id: "demo-patient",
-
-    identifier: "3171234567890001",
-    whatsapp: "081234567890",
-    password: "Pasien123!",
-
-    name: "Budi Santoso",
-
-    role: "pasien",
-  },
-
-  {
     id: "demo-staff",
 
     identifier: "PETUGAS001",

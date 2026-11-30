@@ -402,7 +402,7 @@ export function AuthModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-2 backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 px-3 py-4 pt-safe pb-safe backdrop-blur-sm sm:p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
@@ -411,7 +411,7 @@ export function AuthModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="auth-modal-title"
-        className="flex max-h-[calc(100dvh-1rem)] w-full max-w-5xl overflow-hidden rounded-3xl bg-white shadow-2xl sm:max-h-[calc(100dvh-2rem)]"
+        className="mx-auto flex max-h-[85vh] w-[94vw] max-w-md flex-col overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl md:max-h-[calc(100dvh-2rem)] md:w-full md:max-w-5xl md:flex-row md:overflow-hidden md:rounded-3xl md:p-0"
       >
         <aside
           className="relative hidden w-[39%] shrink-0 flex-col justify-between overflow-hidden bg-emerald-950 bg-cover bg-center p-8 text-white md:flex lg:p-10"
@@ -448,7 +448,7 @@ export function AuthModal({
           </p>
         </aside>
 
-        <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-5 sm:p-8 lg:p-10">
+        <section className="relative flex min-w-0 flex-1 flex-col overflow-visible p-0 md:min-h-0 md:overflow-y-auto md:p-8 lg:p-10">
           <button
             type="button"
             onClick={onClose}
@@ -458,7 +458,7 @@ export function AuthModal({
             <Icon name="close" />
           </button>
 
-          <div className="mx-auto my-auto w-full max-w-md py-8">
+          <div className="mx-auto my-auto w-full max-w-md py-6 md:py-8">
             <div className="mb-6 md:hidden">
               <Logo />
             </div>

@@ -55,8 +55,10 @@ export function Landing({
 }: LandingProps) {
   const [confirmLogout, setConfirmLogout] = useState(false)
   const waitingCount = queue.filter((entry) => entry.status === "Menunggu").length
-  const currentEntry = queue.find((entry) => entry.status === "Dipanggil")
-  const estimatedWait = Math.max(5, waitingCount * 8 + 5)
+  const currentEntry = queue.find(
+    (entry) => entry.status === "Dipanggil" && entry.ticket,
+  )
+  const estimatedWait = waitingCount > 0 ? waitingCount * 8 + 5 : null
   const clinicOpen = isClinicOpen(new Date())
   const dashboardLabel = sessionRole
     ? {
@@ -74,7 +76,7 @@ export function Landing({
   }
 
   return (
-    <main className="min-h-screen overflow-x-hidden bg-white text-slate-900">
+    <main className="min-h-screen overflow-x-hidden bg-white pt-safe pb-safe text-slate-900">
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-xl">
         <div className="mx-auto flex h-19 max-w-7xl items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6 lg:px-8">
           <button
@@ -83,9 +85,10 @@ export function Landing({
             aria-label="Kembali ke Beranda"
             className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg sm:gap-3"
           >
-            <Logo className="h-8 sm:h-12" />
-            <span className="max-w-19 text-[9px] font-bold leading-2.5 tracking-tight text-slate-900 sm:max-w-none sm:text-sm sm:leading-normal">
-              Nayaka Antrean Digital
+            <Logo className="h-8 sm:h-12 max-[390px]:h-7" />
+            <span className="max-w-19 text-[9px] font-bold leading-2.5 tracking-tight text-slate-900 sm:max-w-none sm:text-sm sm:leading-normal max-[390px]:max-w-none max-[390px]:text-xs">
+              <span className="sm:hidden">Nayaka</span>
+              <span className="hidden sm:inline">Nayaka Antrean Digital</span>
             </span>
           </button>
 
@@ -227,10 +230,10 @@ export function Landing({
                 <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
                   <div>
                     <p className="text-xs font-medium text-slate-500">
-                      Sedang dipanggil
+                      {currentEntry ? "Sedang dipanggil" : "Menunggu Antrean"}
                     </p>
                     <p className="mt-0.5 text-2xl font-bold tracking-tight text-emerald-800">
-                      {currentEntry?.ticket ?? "—"}
+                      {currentEntry?.ticket ?? "---"}
                     </p>
                   </div>
                   <div className="rounded-xl bg-emerald-50 px-3 py-2 text-right">
@@ -238,7 +241,7 @@ export function Landing({
                       Estimasi Tunggu
                     </p>
                     <p className="text-sm font-bold text-emerald-900">
-                      ±{estimatedWait} Menit
+                      {estimatedWait === null ? "---" : `±${estimatedWait} Menit`}
                     </p>
                   </div>
                 </div>

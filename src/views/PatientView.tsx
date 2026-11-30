@@ -233,25 +233,25 @@ export function PatientView({ queue, onRegister }: PatientViewProps) {
 
   if (view === 'ticket' && mine) {
     return (
-      <div className="print-ticket max-w-md mx-auto">
+      <div className="print-ticket mx-auto w-full max-w-md">
         <Card className="overflow-hidden shadow-xl border-primary/20">
-          <div className="border-t-4 border-accent bg-linear-to-br from-primary to-primary-dark text-white text-center py-7 px-6">
+          <div className="border-t-4 border-accent bg-linear-to-br from-primary to-primary-dark px-5 py-5 text-center text-white sm:px-6 sm:py-7">
             <Badge t="green" className="bg-white/20 text-white font-bold">
               Tiket Antrean Terbit
             </Badge>
             <p className="text-sm text-white/80 mt-3 font-medium">Nomor Antrean Anda</p>
-            <div className="text-6xl font-extrabold tracking-tight mt-1">{mine.ticket}</div>
+            <div className="mt-1 text-5xl font-extrabold tracking-tight sm:text-6xl">{mine.ticket}</div>
             <p className="text-white/95 mt-2 font-semibold">
               Poli {mine.poly} • {mine.cat}
             </p>
           </div>
 
-          <div className="p-6 space-y-5">
+          <div className="space-y-3 p-4 sm:space-y-5 sm:p-6">
             {/* QR Code Container */}
-            <div className="flex flex-col items-center justify-center p-4 bg-gray-50 rounded-2xl border border-dashed border-gray-300">
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-gray-300 bg-gray-50 p-3 sm:p-4">
               <QRCodeSVG
                 value={`KLINIK-SEHAT:${mine.ticket}:${mine.nik}`}
-                size={140}
+                size={128}
                 level="M"
                 includeMargin
               />
@@ -260,14 +260,14 @@ export function PatientView({ queue, onRegister }: PatientViewProps) {
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-xl bg-canvas p-3.5 border border-line">
+            <div className="grid grid-cols-2 gap-2 sm:gap-3">
+              <div className="min-w-0 rounded-xl border border-line bg-canvas p-3">
                 <p className="text-xs text-muted">Estimasi Tunggu</p>
                 <p className="text-xl font-bold mt-1 text-ink">
                   ~{Math.max(ahead, 0) * 8 + 5} menit
                 </p>
               </div>
-              <div className="rounded-xl bg-canvas p-3.5 border border-line">
+              <div className="min-w-0 rounded-xl border border-line bg-canvas p-3">
                 <p className="text-xs text-muted">Antrean di Depan</p>
                 <p className="text-xl font-bold mt-1 text-ink">{ahead} orang</p>
               </div>
@@ -297,14 +297,14 @@ export function PatientView({ queue, onRegister }: PatientViewProps) {
             <div className="flex gap-2">
               <Btn
                 type="button"
-                className="flex-1"
+                className="min-h-[44px] min-w-0 flex-1 px-2 text-xs sm:px-5 sm:text-sm"
                 onClick={() => window.print()}
               >
                 🖨️ Cetak Tiket
               </Btn>
               <Btn
                 variant="ghost"
-                className="flex-1"
+                className="min-h-[44px] min-w-0 flex-1 px-2 text-xs sm:px-5 sm:text-sm"
                 onClick={() => {
                   setView('choose')
                   setMine(null)

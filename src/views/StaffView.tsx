@@ -127,7 +127,7 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn, onResetQueu
       </div>
 
       {/* KPI Cards */}
-      <div className="grid sm:grid-cols-3 gap-4 mt-6">
+      <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
         {[
           { l: 'Total Walk-In Hari Ini', v: walkins.length, color: 'text-ink' },
           { l: 'Data Perlu Koreksi', v: flagged.length, color: flagged.length ? 'text-red-600' : 'text-ink' },
@@ -148,20 +148,20 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn, onResetQueu
             <span className="text-xs text-muted">({filteredWalkins.length} pasien)</span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="grid w-full grid-cols-1 gap-3 sm:flex sm:w-auto sm:items-center">
             <input
               type="text"
               placeholder="Cari nama / NIK / tiket..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="h-9 px-3 text-sm rounded-lg border border-line bg-white outline-none focus:border-primary w-48 sm:w-64"
+              className="h-11 w-full rounded-lg border border-line bg-white px-3 text-sm outline-none focus:border-primary sm:w-64"
             />
-            <Btn className="h-9 px-4 text-xs font-semibold" onClick={handleOpenNew}>
+            <Btn className="min-h-[44px] w-full px-4 text-xs font-semibold sm:w-auto" onClick={handleOpenNew}>
               + Pasien Walk-In
             </Btn>
             <Btn
               variant="danger"
-              className="h-9 px-4 text-xs font-semibold"
+              className="min-h-[44px] w-full px-4 text-xs font-semibold sm:w-auto"
               onClick={() => setConfirmReset(true)}
             >
               Reset Data Antrean (0)
@@ -171,7 +171,11 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn, onResetQueu
 
         <ul className="divide-y divide-line">
           {filteredWalkins.length === 0 ? (
-            <li className="p-8 text-center text-muted text-sm">Tidak ada data pasien walk-in yang sesuai.</li>
+            <li className="p-8 text-center text-muted text-sm">
+              {walkins.length === 0
+                ? 'Belum ada data pasien Walk-In. Klik + Pasien Walk-In untuk mendaftarkan pasien.'
+                : 'Tidak ada data pasien Walk-In yang sesuai.'}
+            </li>
           ) : (
             filteredWalkins.map((w) => {
               const fl = validate(w)
@@ -234,11 +238,11 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn, onResetQueu
       {/* Modal Dialog Form Walk-In */}
       {edit && (
         <div
-          className="fixed inset-0 bg-ink/40 backdrop-blur-sm grid place-items-center p-4 z-50 animate-fadeIn"
+          className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/40 p-4 pt-safe pb-safe backdrop-blur-sm animate-fadeIn"
           onClick={() => setEdit(null)}
         >
           <div onClick={(e) => e.stopPropagation()} className="w-full max-w-md">
-            <Card className="p-6 shadow-2xl">
+            <Card className="max-h-[85dvh] overflow-y-auto p-5 shadow-2xl sm:p-6">
               <h3 className="text-lg font-bold text-ink">
                 {isNew ? 'Registrasi Pasien Walk-In Baru' : 'Koreksi & Konfirmasi Data Pasien'}
               </h3>
@@ -345,7 +349,7 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn, onResetQueu
         </div>
       )}
       {printTicket && (
-        <div className="fixed inset-0 z-[55] grid place-items-center bg-ink/50 p-4">
+        <div className="fixed inset-0 z-[55] grid place-items-center bg-ink/50 p-4 pt-safe pb-safe">
           <Card className="print-ticket w-full max-w-sm overflow-hidden text-center">
             <div className="border-t-4 border-accent bg-linear-to-br from-primary to-primary-dark px-6 py-7 text-white">
               <p className="text-sm font-medium text-white/80">Tiket Antrean Terbit</p>

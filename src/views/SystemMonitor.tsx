@@ -60,8 +60,6 @@ export function SystemMonitor({ queue, onCallNext }: SystemMonitorProps) {
   const handleTestSound = () => {
     if (current && current.ticket) {
       soundEffects.announceQueue(current.ticket, current.poly)
-    } else {
-      soundEffects.announceQueue('A-012', 'Umum')
     }
   }
 
@@ -77,12 +75,12 @@ export function SystemMonitor({ queue, onCallNext }: SystemMonitorProps) {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:flex-row sm:items-center">
           {/* Filter Poli */}
           <select
             value={selectedPoly}
             onChange={(e) => setSelectedPoly(e.target.value)}
-            className="h-11 px-3 rounded-xl border border-line bg-white text-sm font-medium outline-none focus:border-primary"
+            className="h-11 w-full min-w-0 rounded-xl border border-line bg-white px-3 text-sm font-medium outline-none focus:border-primary sm:w-auto"
           >
             <option value="all">Semua Poli (Global)</option>
             <option value="A">Poli Umum (A)</option>
@@ -90,11 +88,15 @@ export function SystemMonitor({ queue, onCallNext }: SystemMonitorProps) {
             <option value="C">Poli Anak (C)</option>
           </select>
 
-          <Btn variant="ghost" className="h-11 px-3 text-xs" onClick={handleTestSound} title="Uji Suara">
+          <Btn variant="ghost" className="h-11 w-full px-3 text-xs sm:w-auto" onClick={handleTestSound} title="Uji Suara" disabled={!current?.ticket}>
             🔊 Tes Suara
           </Btn>
 
-          <Btn disabled={calling} onClick={handleCallNext}>
+          <Btn
+            className="w-full sm:w-auto"
+            disabled={calling || !active.some((q) => q.status === 'Menunggu')}
+            onClick={handleCallNext}
+          >
             {calling ? 'Memanggil…' : '📢 Panggil Antrean Berikutnya'}
           </Btn>
         </div>
@@ -125,10 +127,10 @@ export function SystemMonitor({ queue, onCallNext }: SystemMonitorProps) {
             {/* Central Big Number Display */}
             <div className="text-center py-10 my-2 bg-black/20 rounded-2xl border border-white/10">
               <p className="text-white/60 text-sm font-medium tracking-wide uppercase">
-                Sedang Dipanggil di Loket / Ruang Periksa
+                {current ? "Sedang Dipanggil di Loket / Ruang Periksa" : "Menunggu Antrean"}
               </p>
               <div className="text-7xl sm:text-8xl font-black tracking-tight mt-2 text-accent drop-shadow-md">
-                {current?.ticket ?? '—'}
+                {current?.ticket ?? '---'}
               </div>
               {current && (
                 <div className="mt-3">
@@ -142,7 +144,7 @@ export function SystemMonitor({ queue, onCallNext }: SystemMonitorProps) {
           </div>
 
           {/* Bottom Poli Cards */}
-          <div className="grid grid-cols-3 gap-3 pt-4 border-t border-white/10">
+          <div className="grid grid-cols-1 gap-3 border-t border-white/10 pt-4 sm:grid-cols-3">
             {Object.entries(POLY).map(([k, v]) => {
               const waitingInPoly = active.filter(
                 (q) => q.status === 'Menunggu' && q.ticket && q.ticket.startsWith(v.code)
@@ -156,7 +158,7 @@ export function SystemMonitor({ queue, onCallNext }: SystemMonitorProps) {
                 >
                   <p className="text-xs text-white/70 font-semibold">Poli {k}</p>
                   <p className="text-xl font-extrabold mt-1 text-[#d9f4e1]">
-                    {firstWaiting?.ticket ?? '—'}
+                    {firstWaiting?.ticket ?? '---'}
                   </p>
                   <p className="text-[11px] text-white/50 mt-1">
                     {waitingInPoly.length} pasien menunggu
@@ -189,21 +191,26 @@ export function SystemMonitor({ queue, onCallNext }: SystemMonitorProps) {
                 </div>
               )}
 
-              <div className="rounded-xl border border-line p-3.5 flex gap-3 bg-gray-50/50">
-                <div className="size-9 rounded-full bg-[#25d366] text-white grid place-items-center text-xs font-bold shrink-0">
-                  WA
+              {active.length > 0 ? (
+                <div className="rounded-xl border border-line p-3.5 flex gap-3 bg-gray-50/50">
+                  <div className="size-9 rounded-full bg-[#25d366] text-white grid place-items-center text-xs font-bold shrink-0">
+                    WA
+                  </div>
+                  <div className="flex-1">
+                    <p className="text-xs text-muted">WhatsApp Gateway</p>
+                    <p className="text-sm text-ink mt-0.5">
+                      Tiket <b>{active[active.length - 1]?.ticket}</b> berhasil diterbitkan.
+                    </p>
+                    <Badge t="green" className="mt-1.5">
+                      Terkirim ke Pasien
+                    </Badge>
+                  </div>
                 </div>
-                <div className="flex-1">
-                  <p className="text-xs text-muted">WhatsApp Gateway</p>
-                  <p className="text-sm text-ink mt-0.5">
-                    Tiket <b>{active[active.length - 1]?.ticket ?? 'A-012'}</b> berhasil diterbitkan.
-                    Estimasi waktu tunggu ~15 menit.
-                  </p>
-                  <Badge t="green" className="mt-1.5">
-                    Terkirim ke Pasien
-                  </Badge>
-                </div>
-              </div>
+              ) : (
+                <p className="rounded-xl border border-line bg-gray-50/50 p-3.5 text-sm text-muted">
+                  Belum ada data antrean untuk notifikasi.
+                </p>
+              )}
             </div>
           </Card>
 
@@ -212,7 +219,7 @@ export function SystemMonitor({ queue, onCallNext }: SystemMonitorProps) {
             <h3 className="font-bold text-ink text-sm">Urutan Menunggu Berikutnya</h3>
             <div className="mt-3 divide-y divide-line max-h-48 overflow-y-auto pr-1">
               {active.filter((q) => q.status === 'Menunggu').length === 0 ? (
-                <p className="text-xs text-muted py-3 text-center">Semua antrean telah dilayani.</p>
+              <p className="text-xs text-muted py-3 text-center">Belum ada antrean menunggu.</p>
               ) : (
                 active
                   .filter((q) => q.status === 'Menunggu')

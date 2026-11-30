@@ -50,29 +50,19 @@ Untuk deployment lintas origin, set `CLIENT_ORIGINS` di `server/.env` ke daftar 
 
 API antrean yang mengubah data memerlukan sesi login dan peran yang sesuai. Layar publik menggunakan `GET /api/queues/public`, yang tidak menyertakan nama, NIK, atau nomor telepon; data antrean lengkap hanya tersedia bagi staf dan dokter, sementara pasien hanya dapat melihat data pribadi miliknya.
 
-Dalam **Memory Mode**, dashboard dokter langsung memiliki antrean demo aktif dan dua pasien menunggu untuk masing-masing poli. Memanggil pasien dari satu poli hanya memajukan antrean poli tersebut; monitor diperbarui otomatis dalam beberapa detik.
+Dalam **Memory Mode**, antrean dimulai kosong dan nomor berikutnya adalah A-001, B-001, dan C-001. Memanggil pasien dari satu poli hanya memajukan antrean poli tersebut; monitor diperbarui otomatis.
 
 ---
 
-### 2. Menjalankan Server Backend (Express.js)
+### Menjalankan aplikasi
 
-Buka terminal pertama di folder project:
-
-```powershell
-npm run server
-```
-Server Express akan aktif di: **`http://localhost:5000`** (Status: `http://localhost:5000/api/health`).
-
----
-
-### 3. Menjalankan Frontend (React + Vite)
-
-Buka terminal kedua di folder project:
+Jalankan satu perintah dari folder project:
 
 ```powershell
 npm run dev
 ```
-Buka alamat berikut di browser: **`http://localhost:8443`**
+
+Perintah ini menjalankan backend Express di port 5000 dan frontend Vite di port 8443. Buka URL yang ditampilkan Vite di terminal; jika port frontend sedang terpakai, Vite memilih port berikutnya. Untuk menjalankan backend saja, gunakan `npm run server`.
 
 ---
 
@@ -110,7 +100,7 @@ Buka alamat berikut di browser: **`http://localhost:8443`**
 
 | Perintah | Deskripsi |
 | :--- | :--- |
-| `npm run dev` | Menjalankan frontend Vite di port 8443 |
+| `npm run dev` | Menjalankan frontend Vite dan backend Express |
 | `npm run server` | Menjalankan backend Express di port 5000 |
 | `npx tsc --noEmit` | Memeriksa tipe data TypeScript frontend |
 | `npm run build` | Membuat build produksi frontend ke folder `dist` |

@@ -89,7 +89,7 @@ export function DoctorView({
 
       <section
         aria-label="Ringkasan antrean berdasarkan poli"
-        className="grid gap-4 md:grid-cols-3"
+        className="grid grid-cols-1 gap-3 md:grid-cols-3 md:gap-4"
       >
         {(Object.keys(POLY) as PolyName[]).map((poly) => {
           const currentInPoly = queue.find(
@@ -112,7 +112,7 @@ export function DoctorView({
                 setError("")
               }}
               aria-pressed={selected}
-              className={`rounded-2xl border border-white/70 bg-white/95 p-5 text-left shadow-lg backdrop-blur-md transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+              className={`min-h-[44px] rounded-2xl border border-white/70 bg-white/95 p-5 text-left shadow-lg backdrop-blur-md transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
                 selected
                   ? "border-emerald-600 ring-2 ring-emerald-600/25"
                   : "hover:border-emerald-300"
@@ -126,11 +126,11 @@ export function DoctorView({
                   </p>
                 </div>
                 <Badge t={selected ? "green" : "gray"}>
-                  {waitingInPoly} menunggu
+                  {waitingInPoly} pasien menunggu
                 </Badge>
               </div>
               <p className="mt-5 text-2xl font-extrabold tracking-tight text-primary-dark">
-                {currentInPoly?.ticket ?? "—"}
+                {currentInPoly?.ticket ?? "---"}
               </p>
               <p className="mt-1 truncate text-sm text-muted">
                 {currentInPoly?.name ?? "Belum ada pasien dipanggil"}
@@ -170,7 +170,7 @@ export function DoctorView({
               </div>
             ) : (
               <p className="mt-7 rounded-xl bg-white/10 p-4 text-sm text-white/85">
-                Belum ada pasien yang sedang dipanggil.
+                Belum ada pasien dipanggil.
               </p>
             )}
           </div>
@@ -182,6 +182,7 @@ export function DoctorView({
               {current && canRepeatCall && (
                 <Btn
                   variant="ghost"
+                  className="min-h-[44px]"
                   onClick={() =>
                     soundEffects.announceQueue(
                       current.ticket ?? "",
@@ -195,6 +196,7 @@ export function DoctorView({
               {current && (
                 <Btn
                   variant="ghost"
+                  className="min-h-[44px]"
                   onClick={() => updateStatus(current, "Selesai")}
                   disabled={busyAction !== null}
                 >
@@ -202,6 +204,7 @@ export function DoctorView({
                 </Btn>
               )}
               <Btn
+                className="min-h-[44px]"
                 onClick={callNext}
                 disabled={busyAction !== null || waiting.length === 0}
               >

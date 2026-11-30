@@ -1,19 +1,23 @@
-import {
-  createClient,
-  SupabaseClient,
-  RealtimeChannel,
-} from "@supabase/supabase-js"
+import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js"
 import type { Entry, QueueStatus } from "../types/queue"
 import type { AuthRole, AuthSession } from "../types/auth"
-import { initialSeed } from "../types/queue"
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api"
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || ""
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || ""
 
-const STORAGE_KEY = "klinik_sehat_queue_local"
+const STORAGE_KEY = "nayaka_queue_local_v1"
+const LEGACY_STORAGE_KEY = "klinik_sehat_queue_local"
 const SESSION_STORAGE_KEY = "nayaka_session_token"
 const SESSION_EXPIRED_EVENT = "nayaka:session-expired"
+
+if (typeof window !== "undefined") {
+  try {
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY)
+  } catch (error) {
+    console.warn("Gagal menghapus cache antrean lama:", error)
+  }
+}
 let authToken =
   typeof window === "undefined"
     ? ""
@@ -144,30 +148,40 @@ async function postAuth(
   return payload
 }
 
-// Inisialisasi client Supabase di frontend untuk fitur Realtime (Live TV Monitor)
-export let supabaseFrontend: SupabaseClient | null = null
+let supabaseClientPromise: Promise<SupabaseClient | null> | null = null
 
-if (
-  SUPABASE_URL &&
-  SUPABASE_ANON_KEY &&
-  !SUPABASE_URL.includes("your-project-id")
-) {
-  try {
-    supabaseFrontend = createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
-  } catch (e) {
-    console.error("Gagal inisialisasi Supabase di Frontend:", e)
+function getSupabaseClient(): Promise<SupabaseClient | null> {
+  if (
+    !SUPABASE_URL ||
+    !SUPABASE_ANON_KEY ||
+    SUPABASE_URL.includes("your-project-id")
+  ) {
+    return Promise.resolve(null)
   }
+
+  if (!supabaseClientPromise) {
+    supabaseClientPromise = import("@supabase/supabase-js")
+      .then(({ createClient }) => createClient(SUPABASE_URL, SUPABASE_ANON_KEY))
+      .catch((error: unknown) => {
+        console.error("Gagal inisialisasi Supabase di Frontend:", error)
+        return null
+      })
+  }
+  return supabaseClientPromise
 }
 
 // Local storage fallback helpers
 function getLocalQueues(): Entry[] {
   try {
     const data = localStorage.getItem(STORAGE_KEY)
-    if (data) return JSON.parse(data)
+    if (data) {
+      const queues: unknown = JSON.parse(data)
+      if (Array.isArray(queues)) return queues as Entry[]
+    }
   } catch (e) {
     console.warn("Gagal membaca localStorage:", e)
   }
-  return initialSeed
+  return []
 }
 
 function saveLocalQueues(queues: Entry[]) {
@@ -570,29 +584,52 @@ export const api = {
   /**
    * Berlangganan Supabase Realtime jika Supabase frontend aktif
    */
-  subscribeRealtime(onUpdate: () => void): () => void {
-    if (!supabaseFrontend) return () => {}
-
-    let channel: RealtimeChannel | null = null
-    try {
-      channel = supabaseFrontend
-        .channel("public:queues")
-        .on(
-          "postgres_changes",
-          { event: "*", schema: "public", table: "queues" },
-          () => {
-            onUpdate()
-          },
-        )
-        .subscribe()
-    } catch (e) {
-      console.warn("Realtime subscription error:", e)
+  subscribeRealtime(
+    onUpdate: () => void,
+    onConnectionChange?: (connected: boolean) => void,
+  ): () => void {
+    if (
+      !SUPABASE_URL ||
+      !SUPABASE_ANON_KEY ||
+      SUPABASE_URL.includes("your-project-id")
+    ) {
+      return () => {}
     }
 
-    return () => {
-      if (channel) {
-        supabaseFrontend?.removeChannel(channel)
+    let active = true
+    let client: SupabaseClient | null = null
+    let channel: RealtimeChannel | null = null
+
+    void getSupabaseClient().then((supabase) => {
+      if (!active) return
+      if (!supabase) {
+        onConnectionChange?.(false)
+        return
       }
+
+      client = supabase
+      try {
+        channel = supabase
+          .channel("public:queues")
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "queues" },
+            () => {
+              onUpdate()
+            },
+          )
+          .subscribe((status) => {
+            onConnectionChange?.(status === "SUBSCRIBED")
+          })
+      } catch (error) {
+        console.warn("Realtime subscription error:", error)
+        onConnectionChange?.(false)
+      }
+    })
+
+    return () => {
+      active = false
+      if (channel && client) void client.removeChannel(channel)
     }
   },
 }

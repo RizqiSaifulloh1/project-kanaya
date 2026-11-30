@@ -1,17 +1,48 @@
-import { useState, useEffect, useCallback } from "react"
+import { lazy, Suspense, useState, useEffect, useCallback } from "react"
 import type { Role, Entry, Cat } from "./types/queue"
 import type { AuthRole, AuthSession } from "./types/auth"
-import { initialSeed } from "./types/queue"
 import { api } from "./services/api"
 import { Shell } from "./components/ui/Shell"
 import { Landing } from "./views/Landing"
-import { AuthModal } from "./views/AuthModal"
 import type { AuthMode } from "./views/AuthModal"
-import { PublicMonitor } from "./views/PublicMonitor"
-import { PatientView } from "./views/PatientView"
-import { StaffView } from "./views/StaffView"
-import { SystemMonitor } from "./views/SystemMonitor"
-import { DoctorView } from "./views/DoctorView"
+
+const AuthModal = lazy(() =>
+  import("./views/AuthModal").then((module) => ({ default: module.AuthModal })),
+)
+const PublicMonitor = lazy(() =>
+  import("./views/PublicMonitor").then((module) => ({
+    default: module.PublicMonitor,
+  })),
+)
+const PatientView = lazy(() =>
+  import("./views/PatientView").then((module) => ({
+    default: module.PatientView,
+  })),
+)
+const StaffView = lazy(() =>
+  import("./views/StaffView").then((module) => ({ default: module.StaffView })),
+)
+const SystemMonitor = lazy(() =>
+  import("./views/SystemMonitor").then((module) => ({
+    default: module.SystemMonitor,
+  })),
+)
+const DoctorView = lazy(() =>
+  import("./views/DoctorView").then((module) => ({
+    default: module.DoctorView,
+  })),
+)
+
+function ViewLoading() {
+  return (
+    <div
+      className="flex min-h-48 items-center justify-center text-sm text-slate-500"
+      role="status"
+    >
+      Memuat tampilan...
+    </div>
+  )
+}
 
 const roleMap: Record<AuthRole, Role> = {
   pasien: "patient",
@@ -70,7 +101,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false)
   const [showLanding, setShowLanding] = useState(window.location.pathname === "/")
   const [tab, setTab] = useState<"main" | "display">("main")
-  const [queue, setQueue] = useState<Entry[]>(initialSeed)
+  const [queue, setQueue] = useState<Entry[]>([])
   const [backendOnline, setBackendOnline] = useState<boolean>(false)
   const [supabaseConnected, setSupabaseConnected] = useState<boolean>(false)
   const [authMode, setAuthMode] = useState<AuthMode | null>(null)
@@ -127,12 +158,11 @@ export default function App() {
       setShowLanding(true)
       setAuthMode("login")
       navigate("/", true)
-      void loadQueues()
     }
     window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired)
     return () =>
       window.removeEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired)
-  }, [loadQueues, navigate])
+  }, [navigate])
 
   useEffect(() => {
     let active = true
@@ -140,16 +170,11 @@ export default function App() {
       if (!active) return
       if (session) setAuthSession(session)
       setAuthReady(true)
-      void loadQueues()
     })
     return () => {
       active = false
     }
-  }, [loadQueues])
-
-  useEffect(() => {
-    if (authSession) void loadQueues()
-  }, [authSession, loadQueues])
+  }, [])
 
   useEffect(() => {
     if (!authReady) return
@@ -165,25 +190,77 @@ export default function App() {
   }, [authReady, authSession, navigate, path])
 
   useEffect(() => {
-    checkHealth()
-    loadQueues()
+    if (!authReady) return
 
-    // Polling berkala jika belum ada realtime
-    const interval = setInterval(() => {
-      checkHealth()
-      loadQueues()
-    }, 3000)
+    let active = true
+    let realtimeConnected = false
+    let queuePollInFlight = false
+    let queuePollTimer: number | undefined
+    let healthTimer: number | undefined
 
-    // Supabase Realtime subscription
-    const unsubscribe = api.subscribeRealtime(() => {
-      loadQueues()
-    })
+    const clearQueuePoll = () => {
+      if (queuePollTimer === undefined) return
+      window.clearTimeout(queuePollTimer)
+      queuePollTimer = undefined
+    }
+
+    const scheduleQueuePoll = () => {
+      if (
+        !active ||
+        realtimeConnected ||
+        queuePollInFlight ||
+        queuePollTimer !== undefined
+      ) {
+        return
+      }
+      queuePollTimer = window.setTimeout(() => {
+        queuePollTimer = undefined
+        void pollQueues()
+      }, 3000)
+    }
+
+    const pollQueues = async (force = false) => {
+      if (!active || (!force && realtimeConnected) || queuePollInFlight) return
+      queuePollInFlight = true
+      try {
+        await loadQueues()
+      } finally {
+        queuePollInFlight = false
+        scheduleQueuePoll()
+      }
+    }
+
+    const pollHealth = async () => {
+      await checkHealth()
+      if (active) healthTimer = window.setTimeout(pollHealth, 15000)
+    }
+
+    const unsubscribe = api.subscribeRealtime(
+      () => {
+        void loadQueues()
+      },
+      (connected) => {
+        const wasConnected = realtimeConnected
+        realtimeConnected = connected
+        if (connected) {
+          clearQueuePoll()
+        } else if (wasConnected) {
+          clearQueuePoll()
+          void pollQueues()
+        }
+      },
+    )
+
+    void pollQueues(true)
+    void pollHealth()
 
     return () => {
-      clearInterval(interval)
+      active = false
+      clearQueuePoll()
+      if (healthTimer !== undefined) window.clearTimeout(healthTimer)
       unsubscribe()
     }
-  }, [checkHealth, loadQueues])
+  }, [authReady, authSession, checkHealth, loadQueues])
 
   // Pendaftaran antrean baru (Online atau Walk-in)
   const handleRegister = async (payload: {
@@ -249,7 +326,11 @@ export default function App() {
   }, [navigate])
 
   if (path === "/monitor") {
-    return <PublicMonitor queue={queue} backendOnline={backendOnline} />
+    return (
+      <Suspense fallback={<ViewLoading />}>
+        <PublicMonitor queue={queue} backendOnline={backendOnline} />
+      </Suspense>
+    )
   }
 
   if (!authReady || !role || showLanding) {
@@ -268,12 +349,14 @@ export default function App() {
           onLogout={() => void handleLogout()}
         />
         {authMode && (
-          <AuthModal
-            key={authMode}
-            initialMode={authMode}
-            onLogin={handleLogin}
-            onClose={handleCloseAuth}
-          />
+          <Suspense fallback={null}>
+            <AuthModal
+              key={authMode}
+              initialMode={authMode}
+              onLogin={handleLogin}
+              onClose={handleCloseAuth}
+            />
+          </Suspense>
         )}
       </>
     )
@@ -299,58 +382,60 @@ export default function App() {
       onLogout={() => void handleLogout()}
       onRefresh={loadQueues}
     >
-      {role === "patient" && (
-        <PatientView queue={queue} onRegister={handleRegister} />
-      )}
+      <Suspense fallback={<ViewLoading />}>
+        {role === "patient" && (
+          <PatientView queue={queue} onRegister={handleRegister} />
+        )}
 
-      {role === "staff" && (
-        <>
-          <div className="mb-6 inline-flex p-1 bg-gray-100 rounded-xl gap-1">
-            {([
-              ["main", "Meja Loket Pendaftaran"],
-              ["display", "Monitor TV Publik"],
-            ] as const).map(([k, l]) => (
-              <button
-                key={k}
-                onClick={() => setTab(k)}
-                className={`h-9 px-4 rounded-lg text-sm font-semibold transition ${
-                  tab === k
-                    ? "bg-white text-primary-dark shadow-sm"
-                    : "text-muted hover:text-ink"
-                }`}
-              >
-                {l}
-              </button>
-            ))}
-          </div>
+        {role === "staff" && (
+          <>
+            <div className="mb-6 inline-flex p-1 bg-gray-100 rounded-xl gap-1">
+              {([
+                ["main", "Meja Loket Pendaftaran"],
+                ["display", "Monitor TV Publik"],
+              ] as const).map(([k, l]) => (
+                <button
+                  key={k}
+                  onClick={() => setTab(k)}
+                  className={`h-9 px-4 rounded-lg text-sm font-semibold transition ${
+                    tab === k
+                      ? "bg-white text-primary-dark shadow-sm"
+                      : "text-muted hover:text-ink"
+                  }`}
+                >
+                  {l}
+                </button>
+              ))}
+            </div>
 
-          {tab === "main" ? (
-            <StaffView
-              queue={queue}
-              onValidateWalkIn={handleValidateWalkIn}
-              onAddNewWalkIn={handleAddNewWalkIn}
-              onResetQueue={async () => {
-                const resetQueue = await api.resetQueues()
-                setQueue(resetQueue)
-              }}
-            />
-          ) : (
-            <SystemMonitor queue={queue} onCallNext={handleCallNext} />
-          )}
-        </>
-      )}
+            {tab === "main" ? (
+              <StaffView
+                queue={queue}
+                onValidateWalkIn={handleValidateWalkIn}
+                onAddNewWalkIn={handleAddNewWalkIn}
+                onResetQueue={async () => {
+                  const resetQueue = await api.resetQueues()
+                  setQueue(resetQueue)
+                }}
+              />
+            ) : (
+              <SystemMonitor queue={queue} onCallNext={handleCallNext} />
+            )}
+          </>
+        )}
 
-      {role === "system" && (
-        <SystemMonitor queue={queue} onCallNext={handleCallNext} />
-      )}
+        {role === "system" && (
+          <SystemMonitor queue={queue} onCallNext={handleCallNext} />
+        )}
 
-      {role === "doctor" && (
-        <DoctorView
-          queue={queue}
-          onCallNext={handleCallNext}
-          onUpdateStatus={handleUpdateQueueStatus}
-        />
-      )}
+        {role === "doctor" && (
+          <DoctorView
+            queue={queue}
+            onCallNext={handleCallNext}
+            onUpdateStatus={handleUpdateQueueStatus}
+          />
+        )}
+      </Suspense>
     </Shell>
   )
 }

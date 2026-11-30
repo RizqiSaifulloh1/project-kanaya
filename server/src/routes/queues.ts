@@ -72,20 +72,8 @@ function compareQueueOrder(a: QueueItem, b: QueueItem): number {
   return Number(b.priority) - Number(a.priority) || aTime - bTime
 }
 
-// Memory fallback store jika Supabase belum diisi .env
-let memoryStore: QueueItem[] = [
-  { id: 1, name: 'Budi Santoso', nik: '3171234567890001', phone: '081234567890', poly: 'Umum', poly_code: 'A', cat: 'JKN', priority: false, channel: 'Online', ticket: 'A-012', status: 'Dipanggil', created_at: new Date(Date.now() - 3600000).toISOString() },
-  { id: 2, name: 'Agung Pratama', nik: '3171234567890002', phone: '081298765432', poly: 'Umum', poly_code: 'A', cat: 'Umum', priority: false, channel: 'Online', ticket: 'A-013', status: 'Menunggu', created_at: new Date(Date.now() - 2400000).toISOString() },
-  { id: 3, name: 'Dewi Lestari', nik: '3171234567890003', phone: '081355566677', poly: 'Umum', poly_code: 'A', cat: 'JKN', priority: true, channel: 'Online', ticket: 'A-014', status: 'Menunggu', created_at: new Date(Date.now() - 1800000).toISOString() },
-  { id: 4, name: 'Hendra Wijaya', nik: '3171234567890004', phone: '081355566678', poly: 'Gigi', poly_code: 'B', cat: 'JKN', priority: false, channel: 'Online', ticket: 'B-004', status: 'Dipanggil', created_at: new Date(Date.now() - 2100000).toISOString() },
-  { id: 5, name: 'Maya Putri', nik: '3171234567890005', phone: '081355566679', poly: 'Gigi', poly_code: 'B', cat: 'Umum', priority: false, channel: 'Online', ticket: 'B-005', status: 'Menunggu', created_at: new Date(Date.now() - 1500000).toISOString() },
-  { id: 6, name: 'Rina Wulandari', nik: '3171234567890006', phone: '081355566680', poly: 'Gigi', poly_code: 'B', cat: 'JKN', priority: false, channel: 'Online', ticket: 'B-006', status: 'Menunggu', created_at: new Date(Date.now() - 900000).toISOString() },
-  { id: 7, name: 'Siti Aminah', nik: '3171234567890007', phone: '081298765432', poly: 'Anak', poly_code: 'C', cat: 'Umum', priority: false, channel: 'Online', ticket: 'C-002', status: 'Dipanggil', created_at: new Date(Date.now() - 2400000).toISOString() },
-  { id: 8, name: 'Fajar Nugraha', nik: '3171234567890008', phone: '081355566681', poly: 'Anak', poly_code: 'C', cat: 'JKN', priority: false, channel: 'Online', ticket: 'C-003', status: 'Menunggu', created_at: new Date(Date.now() - 1500000).toISOString() },
-  { id: 9, name: 'Putri Anggraini', nik: '3171234567890009', phone: '081355566682', poly: 'Anak', poly_code: 'C', cat: 'Umum', priority: true, channel: 'Online', ticket: 'C-004', status: 'Menunggu', created_at: new Date(Date.now() - 600000).toISOString() },
-  { id: 10, name: 'Rina Wulandari', nik: '31712345678', phone: '0812345', poly: 'Gigi', poly_code: 'B', cat: 'JKN', priority: false, channel: 'Walk-In', ticket: null, status: 'Menunggu', created_at: new Date(Date.now() - 1200000).toISOString() },
-  { id: 11, name: 'Agus Setiawan', nik: '3171234567890011', phone: '081355566683', poly: 'Umum', poly_code: 'A', cat: 'Umum', priority: false, channel: 'Walk-In', ticket: null, status: 'Menunggu', created_at: new Date(Date.now() - 300000).toISOString() },
-]
+// Memory fallback starts empty; the first ticket for each poly is numbered 001.
+let memoryStore: QueueItem[] = []
 
 // Helper untuk generate nomor tiket berikutnya per poli
 async function generateNextTicket(polyCode: string): Promise<string> {

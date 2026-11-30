@@ -36,7 +36,7 @@ export const Shell = ({
 
   return (
     <div
-      className="relative min-h-screen isolate bg-cover bg-center bg-fixed"
+      className="relative isolate min-h-screen bg-cover bg-center bg-fixed pt-safe pb-safe"
       style={{
         backgroundImage: imageAvailable
           ? `url("${backgroundImage}")`
@@ -48,14 +48,14 @@ export const Shell = ({
         className="pointer-events-none absolute inset-0 bg-linear-to-br from-slate-50/88 via-white/82 to-emerald-50/88 backdrop-blur-[2px]"
       />
       <header className="sticky top-0 z-40 border-b border-line bg-white/95 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-3 sm:px-5 h-16 flex items-center justify-between gap-2">
+        <div className="max-w-6xl mx-auto flex h-16 items-center justify-between gap-2 px-3 sm:px-5 max-[390px]:h-14">
           <button
             type="button"
             onClick={onHome}
             aria-label="Kembali ke Beranda"
             className="shrink-0 cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
-            <Logo />
+            <Logo className="h-7 sm:h-12" />
           </button>
           <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
             {/* Status backend indicator */}
@@ -106,11 +106,21 @@ export const Shell = ({
                   strokeLinejoin="round"
                 />
               </svg>
-              <span className="hidden sm:inline">Kembali ke Beranda</span>
+              <span className="hidden max-[390px]:inline">Beranda</span>
+              <span className="hidden sm:inline max-[390px]:hidden">
+                Kembali ke Beranda
+              </span>
             </button>
 
             <Badge t="teal" className="shrink-0">
-              {role}
+              {role === "Petugas Loket" ? (
+                <>
+                  <span className="max-[390px]:hidden">{role}</span>
+                  <span className="hidden max-[390px]:inline">Staf</span>
+                </>
+              ) : (
+                role
+              )}
             </Badge>
             <button
               onClick={() => setConfirmLogout(true)}
@@ -121,8 +131,8 @@ export const Shell = ({
           </div>
         </div>
       </header>
-      <main className="relative z-10 max-w-6xl mx-auto px-5 py-8">
-        <section className="relative mb-8 h-36 md:h-44 overflow-hidden rounded-2xl border border-white/70 bg-linear-to-br from-emerald-50 via-white to-slate-100 shadow-md">
+      <main className="relative z-10 mx-auto max-w-6xl px-5 py-8 max-[390px]:px-4 max-[390px]:py-4">
+        <section className="relative mb-8 h-36 overflow-hidden rounded-2xl border border-white/70 bg-linear-to-br from-emerald-50 via-white to-slate-100 shadow-md md:h-44 max-[390px]:mb-4 max-[390px]:h-28">
           {imageAvailable && (
             <img
               src={backgroundImage}
@@ -133,7 +143,7 @@ export const Shell = ({
             />
           )}
           <div className="absolute inset-0 bg-linear-to-r from-emerald-900/95 via-emerald-800/80 to-transparent" />
-          <div className="relative z-10 flex h-full max-w-2xl flex-col justify-center p-5 text-white sm:p-7">
+          <div className="relative z-10 flex h-full max-w-2xl flex-col justify-center p-5 text-white sm:p-7 max-[390px]:p-3">
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl md:text-3xl">
               {welcomeTitle}
             </h1>

@@ -17,7 +17,7 @@ export function PublicMonitor({ queue, backendOnline }: PublicMonitorProps) {
     .sort((a, b) => Number(b.priority) - Number(a.priority) || a.id - b.id)
 
   return (
-    <main className="min-h-screen bg-slate-950 px-4 py-6 text-white sm:px-8 sm:py-8">
+    <main className="min-h-screen bg-slate-950 px-4 py-6 pt-safe pb-safe text-white sm:px-8 sm:py-8">
       <header className="mx-auto flex max-w-7xl items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="rounded-xl bg-white px-2 py-1">
@@ -50,7 +50,7 @@ export function PublicMonitor({ queue, backendOnline }: PublicMonitorProps) {
                 Nomor Antrean
               </p>
               <h1 className="mt-1 text-xl font-bold sm:text-2xl">
-                Sedang Dipanggil
+                {current ? "Sedang Dipanggil" : "Menunggu Antrean"}
               </h1>
             </div>
             <span className="rounded-full bg-emerald-400/15 px-3 py-1.5 text-xs font-semibold text-emerald-200">
@@ -59,10 +59,12 @@ export function PublicMonitor({ queue, backendOnline }: PublicMonitorProps) {
           </div>
           <div className="py-10 text-center">
             <p className="text-sm font-medium text-white/55">
-              Silakan menuju ruang pemeriksaan
+              {current
+                ? "Silakan menuju ruang pemeriksaan"
+                : "Belum ada pasien dipanggil."}
             </p>
-            <p className="mt-2 text-7xl font-black tracking-tight text-emerald-300 sm:text-9xl">
-              {current?.ticket ?? "—"}
+            <p className="mt-2 text-6xl font-black tracking-tight text-emerald-300 sm:text-9xl">
+              {current?.ticket ?? "---"}
             </p>
             {current && (
               <p className="mt-4 text-lg font-semibold text-white/90">
@@ -136,7 +138,7 @@ export function PublicMonitor({ queue, backendOnline }: PublicMonitorProps) {
                 </span>
               </div>
               <p className="mt-3 text-2xl font-extrabold text-emerald-200">
-                {polyCurrent?.ticket ?? "—"}
+                {polyCurrent?.ticket ?? "---"}
               </p>
               <p className="mt-1 text-xs text-white/50">
                 {polyWaiting.length} pasien menunggu
