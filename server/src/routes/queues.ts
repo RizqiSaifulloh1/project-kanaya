@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express'
 import { supabase, isSupabaseConfigured } from '../supabase.js'
+import { requireRoles } from './auth.js'
 
 export const queuesRouter = Router()
 
@@ -24,6 +25,51 @@ const POLY_MAP: Record<string, { code: string; name: string }> = {
   Umum: { code: 'A', name: 'Umum' },
   Gigi: { code: 'B', name: 'Gigi' },
   Anak: { code: 'C', name: 'Anak' },
+}
+
+function sanitizeText(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  return value
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim()
+}
+
+function validatePatientFields(
+  name: string,
+  nik: unknown,
+  phone: unknown,
+): string | null {
+  if (name.length < 3) return 'Nama lengkap minimal 3 karakter.'
+  if (name.length > 120) return 'Nama lengkap maksimal 120 karakter.'
+  if (typeof nik !== 'string' || !/^\d{16}$/.test(nik)) {
+    return 'NIK harus terdiri dari tepat 16 digit angka.'
+  }
+  if (typeof phone !== 'string' || !/^08\d{8,11}$/.test(phone)) {
+    return 'Nomor HP/WhatsApp harus diawali 08 dan terdiri dari 10–13 digit angka.'
+  }
+  return null
+}
+
+function publicQueueItem(item: QueueItem) {
+  return {
+    id: item.id,
+    ticket: item.ticket,
+    poly: item.poly,
+    poly_code: item.poly_code,
+    cat: item.cat,
+    channel: item.channel,
+    priority: item.priority,
+    status: item.status,
+    created_at: item.created_at,
+  }
+}
+
+function compareQueueOrder(a: QueueItem, b: QueueItem): number {
+  const aTime = Date.parse(a.created_at ?? '') || a.id
+  const bTime = Date.parse(b.created_at ?? '') || b.id
+  return Number(b.priority) - Number(a.priority) || aTime - bTime
 }
 
 // Memory fallback store jika Supabase belum diisi .env
@@ -69,19 +115,36 @@ async function generateNextTicket(polyCode: string): Promise<string> {
     })
   }
 
-  // Baseline jika belum ada
-  if (highestNum === 0) {
-    if (polyCode === 'A') highestNum = 12
-    else if (polyCode === 'C') highestNum = 4
-  }
-
   const nextNum = highestNum + 1
   return `${polyCode}-${String(nextNum).padStart(3, '0')}`
 }
 
 // 1. GET /api/queues - Ambil semua antrean
-queuesRouter.get('/', async (_req: Request, res: Response): Promise<void> => {
+queuesRouter.get('/public', async (_req: Request, res: Response): Promise<void> => {
   try {
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase
+        .from('queues')
+        .select('id,ticket,poly,poly_code,cat,channel,priority,status,created_at')
+        .order('id', { ascending: true })
+      if (error) throw error
+      res.json({ success: true, source: 'supabase', data })
+      return
+    }
+    res.json({
+      success: true,
+      source: 'memory',
+      data: memoryStore.map(publicQueueItem),
+    })
+  } catch (err: unknown) {
+    console.error('🚨 [Supabase Error GET /queues/public]:', err)
+    res.status(503).json({ success: false, message: 'Data antrean publik tidak tersedia.' })
+  }
+})
+
+queuesRouter.get('/', requireRoles('pasien', 'staf', 'dokter'), async (req: Request, res: Response): Promise<void> => {
+  try {
+    const account = req.authAccount
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase
         .from('queues')
@@ -89,29 +152,68 @@ queuesRouter.get('/', async (_req: Request, res: Response): Promise<void> => {
         .order('id', { ascending: true })
 
       if (error) throw error
-      res.json({ success: true, source: 'supabase', data })
+      const visibleData = account?.role === 'pasien'
+        ? (data ?? []).map((item) => {
+            const queueItem = item as QueueItem
+            return queueItem.nik === account.identifier
+              ? queueItem
+              : publicQueueItem(queueItem)
+          })
+        : data
+      res.json({ success: true, source: 'supabase', data: visibleData })
       return
     }
 
-    res.json({ success: true, source: 'memory', data: memoryStore })
+    const visibleData = account?.role === 'pasien'
+      ? memoryStore.map((item) =>
+          item.nik === account.identifier ? item : publicQueueItem(item),
+        )
+      : memoryStore
+    res.json({ success: true, source: 'memory', data: visibleData })
   } catch (err: unknown) {
     console.error('🚨 [Supabase Error GET /queues]:', err)
-    res.json({ success: true, source: 'memory-fallback', data: memoryStore, warning: 'Supabase unreachable' })
+    res.status(503).json({ success: false, message: 'Data antrean tidak tersedia.' })
   }
 })
 
 // 2. POST /api/queues/register - Pendaftaran antrean baru (Online atau Walk-In)
-queuesRouter.post('/register', async (req: Request, res: Response): Promise<void> => {
+queuesRouter.post('/register', requireRoles('pasien', 'staf'), async (req: Request, res: Response): Promise<void> => {
   try {
-    const { name, nik, phone, poly = 'Umum', cat = 'Umum', priority = false, channel = 'Online' } = req.body
-
-    const polyInfo = POLY_MAP[poly] || { code: 'A', name: 'Umum' }
-
-    // Jika online, langsung generate nomor tiket
-    let ticket: string | null = null
-    if (channel === 'Online') {
-      ticket = await generateNextTicket(polyInfo.code)
+    const name = sanitizeText(req.body?.name)
+    const { nik, phone, poly = 'Umum', cat = 'Umum', priority = false, channel = 'Online' } = req.body ?? {}
+    const validationError = validatePatientFields(name, nik, phone)
+    if (validationError) {
+      res.status(400).json({ success: false, message: validationError })
+      return
     }
+    if (!POLY_MAP[poly]) {
+      res.status(400).json({ success: false, message: 'Poli tujuan tidak valid.' })
+      return
+    }
+    if (cat !== 'JKN' && cat !== 'Umum') {
+      res.status(400).json({ success: false, message: 'Kategori pasien tidak valid.' })
+      return
+    }
+    if (typeof priority !== 'boolean') {
+      res.status(400).json({ success: false, message: 'Status prioritas tidak valid.' })
+      return
+    }
+    const userRole = req.authAccount?.role
+    if (
+      (userRole === 'pasien' && channel !== 'Online') ||
+      (userRole === 'staf' && channel !== 'Walk-In')
+    ) {
+      res.status(403).json({ success: false, message: 'Metode pendaftaran tidak diizinkan untuk peran Anda.' })
+      return
+    }
+    if (userRole === 'pasien' && req.authAccount?.identifier !== nik) {
+      res.status(403).json({ success: false, message: 'NIK antrean harus sesuai dengan akun pasien.' })
+      return
+    }
+
+    const polyInfo = POLY_MAP[poly]
+
+    const ticket = await generateNextTicket(polyInfo.code)
 
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase
@@ -125,7 +227,7 @@ queuesRouter.post('/register', async (req: Request, res: Response): Promise<void
             poly_code: polyInfo.code,
             cat,
             channel,
-            priority: Boolean(priority),
+            priority,
             ticket,
             status: 'Menunggu',
           },
@@ -147,7 +249,7 @@ queuesRouter.post('/register', async (req: Request, res: Response): Promise<void
       poly_code: polyInfo.code,
       cat,
       channel,
-      priority: Boolean(priority),
+      priority,
       ticket,
       status: 'Menunggu',
       created_at: new Date().toISOString(),
@@ -161,9 +263,13 @@ queuesRouter.post('/register', async (req: Request, res: Response): Promise<void
 })
 
 // 3. POST /api/queues/call-next - Panggil antrean berikutnya berdasarkan prioritas
-queuesRouter.post('/call-next', async (req: Request, res: Response): Promise<void> => {
+queuesRouter.post('/call-next', requireRoles('dokter', 'staf'), async (req: Request, res: Response): Promise<void> => {
   try {
     const { polyCode } = req.body // opsional: panggil per poli atau global
+    if (polyCode !== undefined && !['A', 'B', 'C'].includes(polyCode)) {
+      res.status(400).json({ success: false, message: 'Kode poli tidak valid.' })
+      return
+    }
 
     if (isSupabaseConfigured && supabase) {
       // 1. Ambil semua yang masih menunggu dan punya tiket
@@ -185,8 +291,8 @@ queuesRouter.post('/call-next', async (req: Request, res: Response): Promise<voi
         return
       }
 
-      // Urutkan prioritas = true duluan, lalu id terkecil (waktu datang duluan)
-      waitingList.sort((a, b) => Number(b.priority) - Number(a.priority) || a.id - b.id)
+      // Prioritas didahulukan, lalu urutkan waktu pendaftaran.
+      waitingList.sort((a, b) => compareQueueOrder(a as QueueItem, b as QueueItem))
       const nextQueue = waitingList[0]
 
       // Ubah yang sedang dipanggil sebelumnya menjadi Selesai
@@ -214,7 +320,7 @@ queuesRouter.post('/call-next', async (req: Request, res: Response): Promise<voi
     // Memory Mode
     const waiting = memoryStore
       .filter((q) => q.status === 'Menunggu' && q.ticket && (!polyCode || q.poly_code === polyCode))
-      .sort((a, b) => Number(b.priority) - Number(a.priority) || a.id - b.id)[0]
+      .sort(compareQueueOrder)[0]
 
     if (!waiting) {
       res.status(404).json({ success: false, message: 'Tidak ada antrean yang menunggu' })
@@ -242,14 +348,16 @@ queuesRouter.post('/call-next', async (req: Request, res: Response): Promise<voi
 })
 
 // 4. PATCH /api/queues/:id/status - Lewati antrean atau selesaikan pemeriksaan
-queuesRouter.patch('/:id/status', async (req: Request, res: Response): Promise<void> => {
+queuesRouter.patch('/:id/status', requireRoles('dokter', 'staf'), async (req: Request, res: Response): Promise<void> => {
   try {
     const rawId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id
     const id = Number.parseInt(rawId, 10)
     const status = req.body?.status
 
     if (
+      !/^\d+$/.test(rawId) ||
       !Number.isInteger(id) ||
+      id < 1 ||
       (status !== 'Selesai' && status !== 'Dilewati')
     ) {
       res.status(400).json({ success: false, message: 'Status antrean tidak valid.' })
@@ -305,13 +413,32 @@ queuesRouter.patch('/:id/status', async (req: Request, res: Response): Promise<v
 })
 
 // 5. PATCH /api/queues/:id/validate - Validasi & terbitkan tiket walk-in oleh staf
-queuesRouter.patch('/:id/validate', async (req: Request, res: Response): Promise<void> => {
+queuesRouter.patch('/:id/validate', requireRoles('staf'), async (req: Request, res: Response): Promise<void> => {
   try {
     const rawId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id
-    const id = parseInt(rawId, 10)
-    const { name, nik, phone, poly, cat } = req.body
+    const id = Number.parseInt(rawId, 10)
+    const name = sanitizeText(req.body?.name)
+    const { nik, phone, poly, cat } = req.body ?? {}
 
-    const polyInfo = POLY_MAP[poly] || { code: 'A', name: 'Umum' }
+    if (!/^\d+$/.test(rawId) || !Number.isInteger(id) || id < 1) {
+      res.status(400).json({ success: false, message: 'ID antrean tidak valid.' })
+      return
+    }
+    const validationError = validatePatientFields(name, nik, phone)
+    if (validationError) {
+      res.status(400).json({ success: false, message: validationError })
+      return
+    }
+    if (!POLY_MAP[poly]) {
+      res.status(400).json({ success: false, message: 'Poli tujuan tidak valid.' })
+      return
+    }
+    if (cat !== 'JKN' && cat !== 'Umum') {
+      res.status(400).json({ success: false, message: 'Kategori pasien tidak valid.' })
+      return
+    }
+
+    const polyInfo = POLY_MAP[poly]
     const ticket = await generateNextTicket(polyInfo.code)
 
     if (isSupabaseConfigured && supabase) {
@@ -356,11 +483,33 @@ queuesRouter.patch('/:id/validate', async (req: Request, res: Response): Promise
   }
 })
 
+queuesRouter.post('/reset', requireRoles('staf'), async (_req: Request, res: Response): Promise<void> => {
+  try {
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase
+        .from('queues')
+        .delete()
+        .not('id', 'is', null)
+      if (error) throw error
+    } else {
+      memoryStore = []
+    }
+    res.json({ success: true, data: [] })
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Gagal mereset antrean.'
+    res.status(500).json({ success: false, message })
+  }
+})
+
 // 6. DELETE /api/queues/:id - Hapus antrean
-queuesRouter.delete('/:id', async (req: Request, res: Response): Promise<void> => {
+queuesRouter.delete('/:id', requireRoles('staf'), async (req: Request, res: Response): Promise<void> => {
   try {
     const rawId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id
     const id = parseInt(rawId, 10)
+    if (!/^\d+$/.test(rawId) || !Number.isInteger(id) || id < 1) {
+      res.status(400).json({ success: false, message: 'ID antrean tidak valid.' })
+      return
+    }
 
     if (isSupabaseConfigured && supabase) {
       const { error } = await supabase.from('queues').delete().eq('id', id)

@@ -216,7 +216,11 @@ export function SystemMonitor({ queue, onCallNext }: SystemMonitorProps) {
               ) : (
                 active
                   .filter((q) => q.status === 'Menunggu')
-                  .sort((a, b) => Number(b.priority) - Number(a.priority) || a.id - b.id)
+                  .sort(
+                    (a, b) =>
+                      Number(b.priority) - Number(a.priority) ||
+                      (a.timestamp ?? a.id) - (b.timestamp ?? b.id),
+                  )
                   .map((item, idx) => (
                     <div key={item.id} className="py-2 flex items-center justify-between text-xs">
                       <div>

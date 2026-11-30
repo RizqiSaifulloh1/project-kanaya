@@ -34,7 +34,11 @@ export function DoctorView({
       (entry) =>
         entry.poly === activePoli && entry.ticket && entry.status === "Menunggu",
     )
-    .sort((a, b) => Number(b.priority) - Number(a.priority) || a.id - b.id)
+    .sort(
+      (a, b) =>
+        Number(b.priority) - Number(a.priority) ||
+        (a.timestamp ?? a.id) - (b.timestamp ?? b.id),
+    )
   const canRepeatCall =
     typeof window !== "undefined" && "speechSynthesis" in window
 

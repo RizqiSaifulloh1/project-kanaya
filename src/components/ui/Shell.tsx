@@ -2,6 +2,7 @@ import { useState } from "react"
 import type { ReactNode } from "react"
 import { Logo } from "./Logo"
 import { Badge } from "./Badge"
+import { ConfirmDialog } from "./ConfirmDialog"
 
 export interface ShellProps {
   role: string
@@ -29,6 +30,7 @@ export const Shell = ({
   children,
 }: ShellProps) => {
   const [imageAvailable, setImageAvailable] = useState(true)
+  const [confirmLogout, setConfirmLogout] = useState(false)
   const fallbackBackground =
     "linear-gradient(to bottom right, #ecfdf5, #ffffff, #f1f5f9)"
 
@@ -111,7 +113,7 @@ export const Shell = ({
               {role}
             </Badge>
             <button
-              onClick={onLogout}
+              onClick={() => setConfirmLogout(true)}
               className="shrink-0 text-sm text-muted hover:text-red-600 transition font-medium"
             >
               Keluar
@@ -142,6 +144,18 @@ export const Shell = ({
         </section>
         {children}
       </main>
+      {confirmLogout && (
+        <ConfirmDialog
+          title="Keluar dari sistem?"
+          description="Apakah Anda yakin ingin keluar dari sistem?"
+          confirmLabel="Ya, Keluar"
+          onCancel={() => setConfirmLogout(false)}
+          onConfirm={() => {
+            setConfirmLogout(false)
+            onLogout()
+          }}
+        />
+      )}
     </div>
   )
 }

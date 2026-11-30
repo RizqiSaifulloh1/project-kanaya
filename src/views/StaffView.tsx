@@ -5,10 +5,11 @@ import { Card } from '../components/ui/Card'
 import { Btn } from '../components/ui/Btn'
 import { Badge } from '../components/ui/Badge'
 import { Field } from '../components/ui/Field'
+import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 
 interface StaffViewProps {
   queue: Entry[]
-  onValidateWalkIn: (id: number, data: Partial<Entry>) => Promise<void>
+  onValidateWalkIn: (id: number, data: Partial<Entry>) => Promise<Entry>
   onAddNewWalkIn: (data: {
     name: string
     nik: string
@@ -17,15 +18,20 @@ interface StaffViewProps {
     cat: Cat
     priority: boolean
     channel: 'Walk-In'
-  }) => Promise<void>
+  }) => Promise<Entry>
+  onResetQueue: () => Promise<void>
   onDelete?: (id: number) => Promise<void>
 }
 
-export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn }: StaffViewProps) {
+export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn, onResetQueue }: StaffViewProps) {
   const [edit, setEdit] = useState<Entry | null>(null)
   const [isNew, setIsNew] = useState(false)
   const [search, setSearch] = useState('')
   const [saving, setSaving] = useState(false)
+  const [confirmReset, setConfirmReset] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const [printTicket, setPrintTicket] = useState<Entry | null>(null)
 
   const walkins = queue.filter((q) => q.channel === 'Walk-In')
   const flagged = walkins.filter((w) => !w.ticket)
@@ -40,6 +46,7 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn }: StaffView
   const errs = edit ? validate(edit) : {}
 
   const handleOpenNew = () => {
+    setSaveError('')
     setIsNew(true)
     setEdit({
       id: Date.now(),
@@ -58,9 +65,11 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn }: StaffView
     if (!edit || Object.keys(errs).length > 0) return
 
     setSaving(true)
+    setSaveError('')
     try {
+      let issuedEntry: Entry
       if (isNew) {
-        await onAddNewWalkIn({
+        issuedEntry = await onAddNewWalkIn({
           name: edit.name,
           nik: edit.nik,
           phone: edit.phone,
@@ -70,15 +79,36 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn }: StaffView
           channel: 'Walk-In',
         })
       } else {
-        await onValidateWalkIn(edit.id, edit)
+        issuedEntry = await onValidateWalkIn(edit.id, edit)
+      }
+      if (!issuedEntry.ticket) {
+        throw new Error('Server tidak mengembalikan nomor tiket untuk pasien ini.')
       }
       setEdit(null)
       setIsNew(false)
+      setPrintTicket(issuedEntry)
     } catch (err) {
-      console.error(err)
-      alert('Gagal menyimpan data pasien walk-in')
+      console.error('Gagal menerbitkan tiket pasien walk-in:', err)
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : 'Terjadi kesalahan yang tidak diketahui saat menerbitkan tiket.',
+      )
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleReset = async () => {
+    setResetting(true)
+    try {
+      await onResetQueue()
+      setConfirmReset(false)
+    } catch (err) {
+      console.error(err)
+      alert(err instanceof Error ? err.message : 'Gagal mereset data antrean.')
+    } finally {
+      setResetting(false)
     }
   }
 
@@ -128,6 +158,13 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn }: StaffView
             />
             <Btn className="h-9 px-4 text-xs font-semibold" onClick={handleOpenNew}>
               + Pasien Walk-In
+            </Btn>
+            <Btn
+              variant="danger"
+              className="h-9 px-4 text-xs font-semibold"
+              onClick={() => setConfirmReset(true)}
+            >
+              Reset Data Antrean (0)
             </Btn>
           </div>
         </div>
@@ -180,6 +217,7 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn }: StaffView
                       className="h-9 px-4 text-xs"
                       onClick={() => {
                         setIsNew(false)
+                        setSaveError('')
                         setEdit(w)
                       }}
                     >
@@ -211,6 +249,14 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn }: StaffView
               {Object.keys(errs).length > 0 && (
                 <div className="mt-3 rounded-xl bg-accent-soft text-[#805500] text-sm px-3.5 py-2.5">
                   Terdapat {Object.keys(errs).length} data yang belum memenuhi syarat validasi.
+                </div>
+              )}
+              {saveError && (
+                <div
+                  role="alert"
+                  className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+                >
+                  {saveError}
                 </div>
               )}
 
@@ -291,12 +337,48 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn }: StaffView
                   disabled={Object.keys(errs).length > 0 || saving}
                   onClick={handleConfirm}
                 >
-                  {saving ? 'Menyimpan…' : isNew ? 'Terbitkan Tiket' : 'Konfirmasi & Terbitkan'}
+                  {saving ? 'Menerbitkan…' : isNew ? 'Terbitkan Tiket' : 'Konfirmasi & Terbitkan Tiket'}
                 </Btn>
               </div>
             </Card>
           </div>
         </div>
+      )}
+      {printTicket && (
+        <div className="fixed inset-0 z-[55] grid place-items-center bg-ink/50 p-4">
+          <Card className="print-ticket w-full max-w-sm overflow-hidden text-center">
+            <div className="border-t-4 border-accent bg-linear-to-br from-primary to-primary-dark px-6 py-7 text-white">
+              <p className="text-sm font-medium text-white/80">Tiket Antrean Terbit</p>
+              <p className="mt-3 text-6xl font-extrabold tracking-tight">
+                {printTicket.ticket}
+              </p>
+              <p className="mt-2 font-semibold">Poli {printTicket.poly}</p>
+            </div>
+            <div className="p-6">
+              <p className="text-lg font-bold text-ink">{printTicket.name}</p>
+              <p className="mt-1 text-sm text-muted">
+                {printTicket.cat === 'JKN' ? 'BPJS / JKN' : 'Pasien Umum'}
+              </p>
+              <div className="no-print mt-6 flex justify-center gap-3">
+                <Btn variant="ghost" onClick={() => setPrintTicket(null)}>
+                  Selesai
+                </Btn>
+                <Btn onClick={() => window.print()}>Cetak Tiket</Btn>
+              </div>
+            </div>
+          </Card>
+        </div>
+      )}
+      {confirmReset && (
+        <ConfirmDialog
+          title="Reset seluruh antrean?"
+          description="Semua data pasien dan nomor antrean akan dihapus. Tindakan ini tidak dapat dibatalkan."
+          confirmLabel={resetting ? 'Mereset…' : 'Ya, Reset'}
+          onCancel={() => {
+            if (!resetting) setConfirmReset(false)
+          }}
+          onConfirm={() => void handleReset()}
+        />
       )}
     </div>
   )

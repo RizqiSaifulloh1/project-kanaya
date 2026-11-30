@@ -6,6 +6,7 @@ import {
   scryptSync,
   timingSafeEqual,
 } from "node:crypto"
+import type { NextFunction } from "express"
 
 import { isSupabaseConfigured } from "../supabase.js"
 
@@ -74,12 +75,65 @@ interface ResetChallenge {
 }
 
 const resetChallenges = new Map<string, ResetChallenge>()
+const sessions = new Map<string, { accountId: string; expiresAt: number }>()
+const failedAttempts = new Map<string, number[]>()
+const RATE_LIMIT_WINDOW_MS = 60_000
+const MAX_FAILED_ATTEMPTS = 5
+const SESSION_TTL_MS = 8 * 60 * 60 * 1000
+
+declare global {
+  namespace Express {
+    interface Request {
+      authAccount?: Account
+      authToken?: string
+    }
+  }
+}
+
+function rateLimitKey(req: Request, action: string, accountKey: string): string {
+  return `${action}:${req.socket.remoteAddress ?? "unknown"}:${accountKey}`
+}
+
+function isRateLimited(key: string, now = Date.now()): boolean {
+  for (const [storedKey, attempts] of failedAttempts) {
+    const active = attempts.filter(
+      (timestamp) => now - timestamp < RATE_LIMIT_WINDOW_MS,
+    )
+    if (active.length === 0) failedAttempts.delete(storedKey)
+    else failedAttempts.set(storedKey, active)
+  }
+  const activeAttempts = (failedAttempts.get(key) ?? []).filter(
+    (timestamp) => now - timestamp < RATE_LIMIT_WINDOW_MS,
+  )
+  failedAttempts.set(key, activeAttempts)
+  return activeAttempts.length >= MAX_FAILED_ATTEMPTS
+}
+
+function recordFailedAttempt(key: string): void {
+  const now = Date.now()
+  const activeAttempts = (failedAttempts.get(key) ?? []).filter(
+    (timestamp) => now - timestamp < RATE_LIMIT_WINDOW_MS,
+  )
+  failedAttempts.set(key, [...activeAttempts, now])
+}
+
+function clearFailedAttempts(key: string): void {
+  failedAttempts.delete(key)
+}
 
 function normalizeWhatsApp(value: string): string {
   const digits = value.replace(/\D/g, "")
   if (digits.startsWith("62")) return `0${digits.slice(2)}`
   if (digits.startsWith("8")) return `0${digits}`
   return digits
+}
+
+function sanitizeUserText(value: string): string {
+  return value
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim()
 }
 
 function createAccount(
@@ -148,10 +202,20 @@ function sendUnsupportedSupabaseAuth(res: Response): void {
 }
 
 function sendSession(res: Response, account: Account, status = 200): void {
+  const now = Date.now()
+  for (const [sessionToken, session] of sessions) {
+    if (session.expiresAt <= now) sessions.delete(sessionToken)
+  }
+  const token = randomBytes(32).toString("hex")
+  sessions.set(token, {
+    accountId: account.id,
+    expiresAt: now + SESSION_TTL_MS,
+  })
   res.status(status).json({
     success: true,
 
     data: {
+      sessionToken: token,
       user: {
         id: account.id,
 
@@ -167,6 +231,60 @@ function sendSession(res: Response, account: Account, status = 200): void {
   })
 }
 
+export function requireRoles(...roles: AccountRole[]) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const authorization = req.header("authorization") ?? ""
+    const token = authorization.match(/^Bearer ([a-f\d]{64})$/i)?.[1]
+    const session = token ? sessions.get(token) : undefined
+    if (!token || !session || session.expiresAt <= Date.now()) {
+      if (token) sessions.delete(token)
+      res.status(401).json({ success: false, message: "Silakan masuk untuk melanjutkan." })
+      return
+    }
+
+    const account = memoryAccounts.find((item) => item.id === session.accountId)
+    if (!account) {
+      sessions.delete(token)
+      res.status(401).json({ success: false, message: "Sesi tidak lagi berlaku." })
+      return
+    }
+    if (!roles.includes(account.role)) {
+      res.status(403).json({ success: false, message: "Peran Anda tidak diizinkan untuk tindakan ini." })
+      return
+    }
+
+    req.authAccount = account
+    req.authToken = token
+    next()
+  }
+}
+
+authRouter.get("/session", requireRoles("pasien", "staf", "dokter"), (req, res) => {
+  const account = req.authAccount
+  if (!account) {
+    res.status(401).json({ success: false, message: "Sesi tidak lagi berlaku." })
+    return
+  }
+  res.json({
+    success: true,
+    data: {
+      sessionToken: req.authToken,
+      user: {
+        id: account.id,
+        identifier: account.identifier,
+        name: account.name,
+        role: account.role,
+        ...(account.poly ? { poly: account.poly } : {}),
+      },
+    },
+  })
+})
+
+authRouter.post("/logout", requireRoles("pasien", "staf", "dokter"), (req, res) => {
+  if (req.authToken) sessions.delete(req.authToken)
+  res.json({ success: true })
+})
+
 authRouter.post("/login", (req: Request, res: Response): void => {
   if (isSupabaseConfigured) {
     sendUnsupportedSupabaseAuth(res)
@@ -180,6 +298,15 @@ authRouter.post("/login", (req: Request, res: Response): void => {
       : ""
   const password =
     typeof req.body?.password === "string" ? req.body.password : ""
+  const attemptKey = rateLimitKey(req, "login", identifier || "unknown")
+
+  if (isRateLimited(attemptKey)) {
+    res.status(429).json({
+      success: false,
+      message: "Terlalu banyak percobaan gagal. Coba lagi dalam satu menit.",
+    })
+    return
+  }
 
   if (!identifier) {
     res
@@ -212,6 +339,7 @@ authRouter.post("/login", (req: Request, res: Response): void => {
   const account = memoryAccounts.find((item) => item.identifier === identifier)
 
   if (!account || account.passwordHash.length !== 64) {
+    recordFailedAttempt(attemptKey)
     res
       .status(401)
       .json({
@@ -225,6 +353,7 @@ authRouter.post("/login", (req: Request, res: Response): void => {
   const passwordHash = scryptSync(password, account.salt, 64)
 
   if (!timingSafeEqual(passwordHash, account.passwordHash)) {
+    recordFailedAttempt(attemptKey)
     res
       .status(401)
       .json({
@@ -235,6 +364,7 @@ authRouter.post("/login", (req: Request, res: Response): void => {
     return
   }
 
+  clearFailedAttempts(attemptKey)
   sendSession(res, account)
 })
 
@@ -245,7 +375,8 @@ authRouter.post("/register", (req: Request, res: Response): void => {
     return
   }
 
-  const name = typeof req.body?.name === "string" ? req.body.name.trim() : ""
+  const name =
+    typeof req.body?.name === "string" ? sanitizeUserText(req.body.name) : ""
 
   const identifier =
     typeof req.body?.identifier === "string"
@@ -361,6 +492,15 @@ authRouter.post("/verify-reset", (req: Request, res: Response): void => {
     typeof req.body?.whatsapp === "string"
       ? normalizeWhatsApp(req.body.whatsapp)
       : ""
+  const attemptKey = rateLimitKey(req, "verify-reset", identifier || "unknown")
+
+  if (isRateLimited(attemptKey)) {
+    res.status(429).json({
+      success: false,
+      message: "Terlalu banyak percobaan gagal. Coba lagi dalam satu menit.",
+    })
+    return
+  }
 
   if (
     !identifier ||
@@ -382,6 +522,7 @@ authRouter.post("/verify-reset", (req: Request, res: Response): void => {
   )
 
   if (!account) {
+    recordFailedAttempt(attemptKey)
     res.status(400).json({
       success: false,
       message: "Data identitas atau nomor WhatsApp tidak sesuai.",
@@ -389,6 +530,7 @@ authRouter.post("/verify-reset", (req: Request, res: Response): void => {
 
     return
   }
+  clearFailedAttempts(attemptKey)
 
   const now = Date.now()
   for (const [challengeId, challenge] of resetChallenges) {
@@ -418,11 +560,25 @@ authRouter.post("/reset-password", (req: Request, res: Response): void => {
     typeof req.body?.challengeId === "string" ? req.body.challengeId : ""
   const newPassword =
     typeof req.body?.newPassword === "string" ? req.body.newPassword : ""
+  const attemptKey = rateLimitKey(
+    req,
+    "reset-password",
+    challengeId || "unknown",
+  )
 
-  if (newPassword.length < 6 || newPassword.length > 128) {
+  if (isRateLimited(attemptKey)) {
+    res.status(429).json({
+      success: false,
+      message: "Terlalu banyak percobaan gagal. Coba lagi dalam satu menit.",
+    })
+    return
+  }
+
+  if (newPassword.length < 8 || newPassword.length > 128) {
+    recordFailedAttempt(attemptKey)
     res.status(400).json({
       success: false,
-      message: "Kata sandi baru harus terdiri dari 6–128 karakter.",
+      message: "Kata sandi baru harus terdiri dari 8–128 karakter.",
     })
 
     return
@@ -431,6 +587,7 @@ authRouter.post("/reset-password", (req: Request, res: Response): void => {
   const challenge = resetChallenges.get(challengeId)
   if (!challenge || challenge.expiresAt <= Date.now()) {
     resetChallenges.delete(challengeId)
+    recordFailedAttempt(attemptKey)
     res.status(400).json({
       success: false,
       message: "Sesi reset tidak valid atau telah kedaluwarsa. Mulai ulang proses reset.",
@@ -445,6 +602,7 @@ authRouter.post("/reset-password", (req: Request, res: Response): void => {
   const account = memoryAccounts[accountIndex]
   if (!account) {
     resetChallenges.delete(challengeId)
+    recordFailedAttempt(attemptKey)
     res.status(400).json({
       success: false,
       message: "Akun tidak ditemukan. Mulai ulang proses reset.",
@@ -460,6 +618,10 @@ authRouter.post("/reset-password", (req: Request, res: Response): void => {
     passwordHash: scryptSync(newPassword, salt, 64),
   }
   resetChallenges.delete(challengeId)
+  clearFailedAttempts(attemptKey)
+  for (const [token, session] of sessions) {
+    if (session.accountId === account.id) sessions.delete(token)
+  }
 
   res.json({
     success: true,

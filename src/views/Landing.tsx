@@ -1,6 +1,8 @@
+import { useState } from "react"
 import type { Entry } from "../types/queue"
 import { POLY } from "../types/queue"
 import { Logo } from "../components/ui/Logo"
+import { ConfirmDialog } from "../components/ui/ConfirmDialog"
 import type { AuthMode } from "./AuthModal"
 import type { AuthRole } from "../types/auth"
 
@@ -51,6 +53,7 @@ export function Landing({
   onDashboardRequested,
   onLogout,
 }: LandingProps) {
+  const [confirmLogout, setConfirmLogout] = useState(false)
   const waitingCount = queue.filter((entry) => entry.status === "Menunggu").length
   const currentEntry = queue.find((entry) => entry.status === "Dipanggil")
   const estimatedWait = Math.max(5, waitingCount * 8 + 5)
@@ -113,7 +116,7 @@ export function Landing({
                 </button>
                 <button
                   type="button"
-                  onClick={onLogout}
+                  onClick={() => setConfirmLogout(true)}
                   className="h-10 rounded-xl border border-slate-200 px-2.5 text-xs font-semibold text-slate-600 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 sm:px-4 sm:text-sm"
                 >
                   Keluar
@@ -401,6 +404,18 @@ export function Landing({
           </p>
         </div>
       </footer>
+      {confirmLogout && (
+        <ConfirmDialog
+          title="Keluar dari sistem?"
+          description="Apakah Anda yakin ingin keluar dari sistem?"
+          confirmLabel="Ya, Keluar"
+          onCancel={() => setConfirmLogout(false)}
+          onConfirm={() => {
+            setConfirmLogout(false)
+            onLogout()
+          }}
+        />
+      )}
     </main>
   )
 }

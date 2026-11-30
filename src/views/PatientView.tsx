@@ -8,6 +8,15 @@ import { Badge } from '../components/ui/Badge'
 import { Field } from '../components/ui/Field'
 import { Pipeline } from '../components/ui/Pipeline'
 
+const emptyForm = {
+  name: '',
+  nik: '',
+  phone: '',
+  poly: 'Umum',
+  cat: 'Umum' as Cat,
+  priority: false,
+}
+
 interface PatientViewProps {
   queue: Entry[]
   onRegister: (payload: {
@@ -24,20 +33,16 @@ interface PatientViewProps {
 export function PatientView({ queue, onRegister }: PatientViewProps) {
   const [view, setView] = useState<'choose' | 'form' | 'processing' | 'ticket' | 'walkin'>('choose')
   const [step, setStep] = useState(0)
-  const [f, setF] = useState({
-    name: '',
-    nik: '',
-    phone: '',
-    poly: 'Umum',
-    cat: 'Umum' as Cat,
-    priority: false,
-  })
+  const [f, setF] = useState(emptyForm)
   const [errs, setErrs] = useState<Record<string, string>>({})
   const [stage, setStage] = useState(0)
   const [mine, setMine] = useState<Entry | null>(null)
   const [loading, setLoading] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [requestError, setRequestError] = useState('')
 
   const set = (k: string, v: unknown) => {
+    setRequestError('')
     const next = { ...f, [k]: v } as typeof f
     setF(next)
 
@@ -63,6 +68,7 @@ export function PatientView({ queue, onRegister }: PatientViewProps) {
     }
 
     // Eksekusi pendaftaran
+    setRequestError('')
     setView('processing')
     setStage(0)
     setTimeout(() => setStage(1), 700)
@@ -81,28 +87,44 @@ export function PatientView({ queue, onRegister }: PatientViewProps) {
         setLoading(false)
       }, 2100)
     } catch (err) {
-      console.error(err)
+      console.error('Gagal menerbitkan tiket antrean pasien:', err)
       setLoading(false)
       setView('form')
-      alert('Terjadi kesalahan saat menerbitkan tiket antrean.')
+      setRequestError(
+        err instanceof Error
+          ? err.message
+          : 'Terjadi kesalahan yang tidak diketahui saat menerbitkan tiket.',
+      )
     }
   }
 
   const live = mine && queue.find((q) => q.id === mine.id)
+  const queueOrder = (a: Entry, b: Entry) =>
+    Number(b.priority) - Number(a.priority) ||
+    (a.timestamp ?? a.id) - (b.timestamp ?? b.id)
   const ahead = mine
-    ? queue.filter(
-        (q) =>
-          q.status === 'Menunggu' &&
-          q.ticket &&
-          mine.ticket &&
-          q.ticket[0] === mine.ticket[0] &&
-          q.id < mine.id
-      ).length
+    ? queue
+        .filter(
+          (q) =>
+            q.status === 'Menunggu' &&
+            q.ticket &&
+            q.poly === mine.poly &&
+            q.id !== mine.id &&
+            queueOrder(q, mine) < 0
+        ).length
     : 0
 
   if (view === 'choose') {
     return (
       <div>
+        {notice && (
+          <div
+            role="status"
+            className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800"
+          >
+            {notice}
+          </div>
+        )}
         <h1 className="text-2xl font-bold tracking-tight text-ink">Halo, Pasien</h1>
         <p className="text-muted mt-1">Pilih metode pendaftaran antrean Anda hari ini.</p>
         <div className="grid sm:grid-cols-2 gap-5 mt-8 max-w-3xl">
@@ -145,15 +167,50 @@ export function PatientView({ queue, onRegister }: PatientViewProps) {
 
   if (view === 'walkin') {
     return (
-      <Card className="max-w-lg mx-auto p-8 text-center">
-        <div className="size-16 mx-auto rounded-2xl bg-primary-soft grid place-items-center text-3xl">
-          🏥
+      <Card className="mx-auto max-w-2xl p-6 sm:p-8">
+        <div className="text-center">
+          <div className="mx-auto grid size-16 place-items-center rounded-2xl bg-primary-soft text-3xl">
+            🏥
+          </div>
+          <h2 className="mt-5 text-xl font-bold text-ink">Pendaftaran Walk-In di Klinik</h2>
+          <p className="mt-2 text-sm leading-relaxed text-muted">
+            Silakan menuju loket. Petugas akan membantu pendaftaran dan menerbitkan tiket antrean.
+          </p>
         </div>
-        <h2 className="text-xl font-bold mt-5 text-ink">Silakan Menuju Loket Pendaftaran</h2>
-        <p className="text-muted text-sm mt-2 leading-relaxed">
-          Harap bawa KTP asli dan Kartu BPJS/JKN Anda (jika ada). Petugas loket kami akan memvalidasi
-          data diri Anda dan mencetakkan nomor antrean fisik.
-        </p>
+        <div className="mt-6 grid gap-3 sm:grid-cols-2">
+          <div className="flex items-center gap-3 rounded-xl border border-line bg-canvas p-4">
+            <span aria-hidden="true" className="text-3xl">🪪</span>
+            <div>
+              <p className="font-semibold text-ink">KTP Asli</p>
+              <p className="text-xs text-muted">Bawa untuk verifikasi identitas.</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 rounded-xl border border-line bg-canvas p-4">
+            <span aria-hidden="true" className="text-3xl">💳</span>
+            <div>
+              <p className="font-semibold text-ink">Kartu BPJS/JKN</p>
+              <p className="text-xs text-muted">Bawa jika terdaftar sebagai peserta.</p>
+            </div>
+          </div>
+        </div>
+        <div className="mt-5 rounded-xl border border-primary/20 bg-primary-soft px-4 py-3 text-sm">
+          <p className="font-semibold text-primary-dark">Jam Operasional Klinik</p>
+          <p className="mt-1 text-muted">Senin – Sabtu, 09.00 – 17.00 WIB</p>
+        </div>
+        <ol className="mt-6 grid gap-3 sm:grid-cols-3">
+          {[
+            'Serahkan KTP asli dan kartu BPJS/JKN (jika ada) kepada petugas.',
+            'Petugas memverifikasi data dan membantu memilih poli.',
+            'Terima tiket antrean fisik, lalu tunggu panggilan di ruang tunggu.',
+          ].map((text, index) => (
+            <li key={text} className="rounded-xl border border-line p-4">
+              <span className="grid size-7 place-items-center rounded-full bg-primary text-xs font-bold text-white">
+                {index + 1}
+              </span>
+              <p className="mt-3 text-sm leading-relaxed text-ink">{text}</p>
+            </li>
+          ))}
+        </ol>
         <div className="mt-6 flex justify-center gap-3">
           <Btn variant="ghost" onClick={() => setView('choose')}>
             Kembali
@@ -176,7 +233,7 @@ export function PatientView({ queue, onRegister }: PatientViewProps) {
 
   if (view === 'ticket' && mine) {
     return (
-      <div className="max-w-md mx-auto">
+      <div className="print-ticket max-w-md mx-auto">
         <Card className="overflow-hidden shadow-xl border-primary/20">
           <div className="border-t-4 border-accent bg-linear-to-br from-primary to-primary-dark text-white text-center py-7 px-6">
             <Badge t="green" className="bg-white/20 text-white font-bold">
@@ -251,7 +308,11 @@ export function PatientView({ queue, onRegister }: PatientViewProps) {
                 onClick={() => {
                   setView('choose')
                   setMine(null)
-                  setF({ ...f, name: '', nik: '', phone: '' })
+                  setF(emptyForm)
+                  setErrs({})
+                  setStep(0)
+                  setNotice('Pendaftaran selesai dan data formulir telah dibersihkan.')
+                  window.setTimeout(() => setNotice(''), 4000)
                 }}
               >
                 Selesai
@@ -265,6 +326,15 @@ export function PatientView({ queue, onRegister }: PatientViewProps) {
 
   return (
     <Card className="max-w-xl mx-auto p-6 sm:p-8">
+      {requestError && (
+        <div
+          role="alert"
+          className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+        >
+          <p className="font-semibold">Tiket belum berhasil diterbitkan</p>
+          <p className="mt-1">{requestError}</p>
+        </div>
+      )}
       <div className="flex gap-2 mb-6">
         {['Data Diri', 'Pilihan Layanan', 'Konfirmasi'].map((s, i) => (
           <div key={s} className="flex-1">

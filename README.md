@@ -46,6 +46,10 @@ Aplikasi antrean klinik kesehatan lengkap dengan antarmuka **Frontend (React 19 
 
 *(Catatan: Jika belum mengisi Supabase, server Express tetap bisa dijalankan dan akan otomatis beralih ke Mode Memory/Lokal).*
 
+Untuk deployment lintas origin, set `CLIENT_ORIGINS` di `server/.env` ke daftar origin frontend yang diizinkan, dipisahkan koma (contoh: `CLIENT_ORIGINS=https://antrean.example.id`). Development `localhost` dan `127.0.0.1` tetap diizinkan.
+
+API antrean yang mengubah data memerlukan sesi login dan peran yang sesuai. Layar publik menggunakan `GET /api/queues/public`, yang tidak menyertakan nama, NIK, atau nomor telepon; data antrean lengkap hanya tersedia bagi staf dan dokter, sementara pasien hanya dapat melihat data pribadi miliknya.
+
 Dalam **Memory Mode**, dashboard dokter langsung memiliki antrean demo aktif dan dua pasien menunggu untuk masing-masing poli. Memanggil pasien dari satu poli hanya memajukan antrean poli tersebut; monitor diperbarui otomatis dalam beberapa detik.
 
 ---

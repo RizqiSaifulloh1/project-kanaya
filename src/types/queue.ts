@@ -57,6 +57,8 @@ export const validate = (
     f.name = "Nama lengkap wajib diisi"
   } else if (name.length < 3) {
     f.name = `Nama masih terlalu pendek (${name.length}/3 karakter)`
+  } else if (name.length > 120) {
+    f.name = "Nama lengkap maksimal 120 karakter"
   }
 
   if (!nik) {

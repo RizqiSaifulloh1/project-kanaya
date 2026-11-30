@@ -12,6 +12,12 @@ const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || ""
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || ""
 
 const STORAGE_KEY = "klinik_sehat_queue_local"
+const SESSION_STORAGE_KEY = "nayaka_session_token"
+const SESSION_EXPIRED_EVENT = "nayaka:session-expired"
+let authToken =
+  typeof window === "undefined"
+    ? ""
+    : window.sessionStorage.getItem(SESSION_STORAGE_KEY) ?? ""
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null
@@ -26,6 +32,7 @@ function parseAuthSession(payload: unknown): AuthSession | null {
 
   const { user } = payload.data
   if (
+    typeof payload.data.sessionToken !== "string" ||
     !isRecord(user) ||
     typeof user.id !== "string" ||
     typeof user.identifier !== "string" ||
@@ -37,6 +44,7 @@ function parseAuthSession(payload: unknown): AuthSession | null {
   }
 
   return {
+    sessionToken: payload.data.sessionToken,
     user: {
       id: user.id,
       identifier: user.identifier,
@@ -45,6 +53,60 @@ function parseAuthSession(payload: unknown): AuthSession | null {
       ...(typeof user.poly === "string" ? { poly: user.poly } : {}),
     },
   }
+}
+
+function authHeaders(): HeadersInit {
+  return authToken
+    ? { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` }
+    : { "Content-Type": "application/json" }
+}
+
+function expireSession(): void {
+  if (!authToken) return
+  authToken = ""
+  window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+  window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
+}
+
+async function responseError(response: Response, fallback: string): Promise<Error> {
+  if (response.status === 401) expireSession()
+  try {
+    const payload: unknown = await response.json()
+    if (isRecord(payload)) {
+      if (typeof payload.message === "string") return new Error(payload.message)
+      if (typeof payload.error === "string") return new Error(payload.error)
+    }
+  } catch {
+    // Keep an endpoint-specific error when the response is not JSON.
+  }
+  return new Error(fallback)
+}
+
+function normalizeEntry(entry: Entry & { created_at?: string }): Entry {
+  const timestamp =
+    typeof entry.timestamp === "number"
+      ? entry.timestamp
+      : entry.created_at
+        ? Date.parse(entry.created_at)
+        : undefined
+  return {
+    ...entry,
+    name: typeof entry.name === "string" ? entry.name : "",
+    nik: typeof entry.nik === "string" ? entry.nik : "",
+    phone: typeof entry.phone === "string" ? entry.phone : "",
+    ...(timestamp !== undefined && Number.isFinite(timestamp) ? { timestamp } : {}),
+  }
+}
+
+function requireTicket(entry: Entry, poly: string): Entry {
+  const code = poly === "Gigi" ? "B" : poly === "Anak" ? "C" : "A"
+  if (
+    typeof entry.ticket !== "string" ||
+    !new RegExp(`^${code}-\\d{3,}$`).test(entry.ticket)
+  ) {
+    throw new Error(`Server tidak mengembalikan nomor tiket yang valid untuk Poli ${poly}.`)
+  }
+  return entry
 }
 
 async function postAuth(
@@ -124,6 +186,8 @@ export const api = {
     if (!session) {
       throw new Error("Respons autentikasi tidak berisi data akun yang valid.")
     }
+    authToken = session.sessionToken
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, authToken)
     return session
   },
 
@@ -146,7 +210,43 @@ export const api = {
     if (!session) {
       throw new Error("Respons pendaftaran tidak berisi data akun yang valid.")
     }
+    authToken = session.sessionToken
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, authToken)
     return session
+  },
+
+  async restoreSession(): Promise<AuthSession | null> {
+    if (!authToken) return null
+    try {
+      const response = await fetch(`${API_BASE_URL}/session`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      })
+      if (!response.ok) throw await responseError(response, "Sesi telah berakhir.")
+      const session = parseAuthSession(await response.json())
+      if (!session) throw new Error("Data sesi tidak valid.")
+      authToken = session.sessionToken
+      return session
+    } catch {
+      authToken = ""
+      window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+      return null
+    }
+  },
+
+  async logout(): Promise<void> {
+    try {
+      if (authToken) {
+        await fetch(`${API_BASE_URL}/logout`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${authToken}` },
+        })
+      }
+    } catch (error) {
+      console.warn("Logout server tidak terjangkau; token lokal tetap dihapus.", error)
+    } finally {
+      authToken = ""
+      window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+    }
   },
 
   async verifyPasswordReset(
@@ -204,19 +304,25 @@ export const api = {
     data: Entry[]
     source: "express" | "local"
   }> {
+    let response: Response
     try {
-      const res = await fetch(`${API_BASE_URL}/queues`)
-      if (res.ok) {
-        const json = await res.json()
-        if (json.success && Array.isArray(json.data)) {
-          saveLocalQueues(json.data) // sinkronkan backup lokal
-          return { data: json.data, source: "express" }
-        }
-      }
+      response = await fetch(
+        `${API_BASE_URL}/queues${authToken ? "" : "/public"}`,
+        authToken ? { headers: { Authorization: `Bearer ${authToken}` } } : {},
+      )
     } catch {
-      // Backend offline, fallback ke local
+      return { data: getLocalQueues(), source: "local" }
     }
-    return { data: getLocalQueues(), source: "local" }
+    if (!response.ok) throw await responseError(response, "Gagal memuat antrean.")
+    const json = await response.json()
+    if (!json.success || !Array.isArray(json.data)) {
+      throw new Error("Format data antrean dari server tidak valid.")
+    }
+    const queues = json.data.map((entry: Entry & { created_at?: string }) =>
+      normalizeEntry(entry),
+    )
+    saveLocalQueues(queues)
+    return { data: queues, source: "express" }
   },
 
   /**
@@ -231,20 +337,25 @@ export const api = {
     priority: boolean
     channel: "Online" | "Walk-In"
   }): Promise<Entry> {
+    let response: Response | null = null
     try {
-      const res = await fetch(`${API_BASE_URL}/queues/register`, {
+      response = await fetch(`${API_BASE_URL}/queues/register`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(),
         body: JSON.stringify(payload),
       })
-      if (res.ok) {
-        const json = await res.json()
-        if (json.success && json.data) {
-          return json.data
-        }
-      }
     } catch {
-      // Fallback local
+      // Use the local queue store only when the API cannot be reached.
+    }
+    if (response) {
+      if (!response.ok) {
+        throw await responseError(response, "Gagal mendaftarkan antrean.")
+      }
+      const json = await response.json()
+      if (!json.success || !json.data) {
+        throw new Error("Respons pendaftaran tidak valid.")
+      }
+      return requireTicket(normalizeEntry(json.data), payload.poly)
     }
 
     // Fallback logic lokal
@@ -258,12 +369,7 @@ export const api = {
         if (!isNaN(num) && num > highestNum) highestNum = num
       }
     })
-    if (highestNum === 0) highestNum = code === "A" ? 12 : code === "C" ? 4 : 0
-
-    const nextTicket =
-      payload.channel === "Online"
-        ? `${code}-${String(highestNum + 1).padStart(3, "0")}`
-        : undefined
+    const nextTicket = `${code}-${String(highestNum + 1).padStart(3, "0")}`
 
     const newItem: Entry = {
       id: Date.now(),
@@ -291,7 +397,7 @@ export const api = {
     try {
       response = await fetch(`${API_BASE_URL}/queues/call-next`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(),
         body: JSON.stringify({ polyCode }),
       })
     } catch {
@@ -300,8 +406,11 @@ export const api = {
 
     if (response) {
       if (response.status === 404) return null
+      if (!response.ok) {
+        throw await responseError(response, "Gagal memanggil antrean berikutnya.")
+      }
       const json = await response.json()
-      if (response.ok && json.success && json.data) return json.data
+      if (json.success && json.data) return normalizeEntry(json.data)
       throw new Error(json.message || "Gagal memanggil antrean berikutnya.")
     }
 
@@ -314,7 +423,11 @@ export const api = {
           q.status === "Menunggu" &&
           (!polyCode || q.ticket?.startsWith(polyCode)),
       )
-      .sort((a, b) => Number(b.priority) - Number(a.priority) || a.id - b.id)[0]
+      .sort(
+        (a, b) =>
+          Number(b.priority) - Number(a.priority) ||
+          (a.timestamp ?? a.id) - (b.timestamp ?? b.id),
+      )[0]
 
     if (!waiting) return null
 
@@ -340,7 +453,7 @@ export const api = {
     try {
       response = await fetch(`${API_BASE_URL}/queues/${id}/status`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(),
         body: JSON.stringify({ status }),
       })
     } catch {
@@ -372,21 +485,26 @@ export const api = {
   async validateWalkIn(
     id: number,
     payload: Partial<Entry>,
-  ): Promise<Entry | null> {
+  ): Promise<Entry> {
+    let response: Response | null = null
     try {
-      const res = await fetch(`${API_BASE_URL}/queues/${id}/validate`, {
+      response = await fetch(`${API_BASE_URL}/queues/${id}/validate`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(),
         body: JSON.stringify(payload),
       })
-      if (res.ok) {
-        const json = await res.json()
-        if (json.success && json.data) {
-          return json.data
-        }
-      }
     } catch {
-      // Fallback local
+      // Use the local queue store only when the API cannot be reached.
+    }
+    if (response) {
+      if (!response.ok) {
+        throw await responseError(response, "Gagal memvalidasi data pasien.")
+      }
+      const json = await response.json()
+      if (!json.success || !json.data) {
+        throw new Error("Respons validasi pasien tidak valid.")
+      }
+      return requireTicket(normalizeEntry(json.data), payload.poly ?? "Umum")
     }
 
     const local = getLocalQueues()
@@ -400,31 +518,53 @@ export const api = {
         if (!isNaN(num) && num > highestNum) highestNum = num
       }
     })
-    if (highestNum === 0) highestNum = code === "A" ? 12 : code === "C" ? 4 : 0
     const ticket = `${code}-${String(highestNum + 1).padStart(3, "0")}`
 
     let updatedEntry: Entry | null = null
     const updated = local.map((q) => {
-      if (q.id === id) {
-        updatedEntry = {
+      if (q.id !== id) return q
+      const validatedEntry = requireTicket(
+        {
           ...q,
           ...payload,
           ticket,
-        }
-        return updatedEntry
-      }
-      return q
+        },
+        poly,
+      )
+      updatedEntry = validatedEntry
+      return validatedEntry
     })
+    if (!updatedEntry) throw new Error("Data pasien walk-in tidak ditemukan.")
     saveLocalQueues(updated)
     return updatedEntry
   },
 
   /**
-   * Reset antrean ke data awal
+   * Reset fallback lokal ke antrean kosong.
    */
   resetLocal(): Entry[] {
-    saveLocalQueues(initialSeed)
-    return initialSeed
+    saveLocalQueues([])
+    return []
+  },
+
+  async resetQueues(): Promise<Entry[]> {
+    let response: Response
+    try {
+      response = await fetch(`${API_BASE_URL}/queues/reset`, {
+        method: "POST",
+        headers: authHeaders(),
+      })
+    } catch {
+      saveLocalQueues([])
+      return []
+    }
+    if (!response.ok) {
+      throw await responseError(response, "Gagal mereset antrean.")
+    }
+    const json = await response.json()
+    if (!json.success) throw new Error("Server gagal mereset antrean.")
+    saveLocalQueues([])
+    return []
   },
 
   /**

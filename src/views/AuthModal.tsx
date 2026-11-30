@@ -138,6 +138,7 @@ export function AuthModal({
     if (field === "name") {
       if (!value.trim()) return "Nama lengkap wajib diisi."
       if (value.trim().length < 3) return "Nama lengkap minimal 3 karakter."
+      if (value.trim().length > 120) return "Nama lengkap maksimal 120 karakter."
     }
 
     if (field === "whatsapp") {
@@ -289,7 +290,7 @@ export function AuthModal({
     }
     if (field === "newPassword") {
       if (!value) return "Kata sandi baru wajib diisi."
-      if (value.length < 6) return "Kata sandi baru minimal 6 karakter."
+      if (value.length < 8) return "Kata sandi baru minimal 8 karakter."
       if (value.length > 128) return "Kata sandi baru maksimal 128 karakter."
     }
     if (field === "confirmPassword") {

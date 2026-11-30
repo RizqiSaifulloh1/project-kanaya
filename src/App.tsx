@@ -19,6 +19,20 @@ const roleMap: Record<AuthRole, Role> = {
   dokter: "doctor",
 }
 
+const dashboardPaths: Record<AuthRole, string> = {
+  pasien: "/dashboard-pasien",
+  staf: "/dashboard-loket",
+  dokter: "/dashboard-dokter",
+}
+
+const pathRoles: Record<string, AuthRole> = {
+  "/dashboard-pasien": "pasien",
+  "/dashboard-loket": "staf",
+  "/dashboard-dokter": "dokter",
+}
+
+const SESSION_EXPIRED_EVENT = "nayaka:session-expired"
+
 const dashboardVisuals: Record<
   Role,
   { backgroundImage: string; welcomeTitle: string; welcomeDescription: string }
@@ -52,18 +66,29 @@ const dashboardVisuals: Record<
 export default function App() {
   const [authSession, setAuthSession] = useState<AuthSession | null>(null)
   const role = authSession ? roleMap[authSession.user.role] : null
-  const [showLanding, setShowLanding] = useState(false)
+  const [path, setPath] = useState(window.location.pathname)
+  const [authReady, setAuthReady] = useState(false)
+  const [showLanding, setShowLanding] = useState(window.location.pathname === "/")
   const [tab, setTab] = useState<"main" | "display">("main")
   const [queue, setQueue] = useState<Entry[]>(initialSeed)
   const [backendOnline, setBackendOnline] = useState<boolean>(false)
   const [supabaseConnected, setSupabaseConnected] = useState<boolean>(false)
   const [authMode, setAuthMode] = useState<AuthMode | null>(null)
 
+  const navigate = useCallback((nextPath: string, replace = false) => {
+    if (replace) window.history.replaceState(null, "", nextPath)
+    else window.history.pushState(null, "", nextPath)
+    setPath(nextPath)
+  }, [])
+
   const handleLogin = useCallback((session: AuthSession) => {
     setAuthSession(session)
     setShowLanding(false)
     setAuthMode(null)
     setTab("main")
+    const target = dashboardPaths[session.user.role]
+    window.history.replaceState(null, "", target)
+    setPath(target)
   }, [])
 
   const handleCloseAuth = useCallback(() => setAuthMode(null), [])
@@ -86,6 +111,58 @@ export default function App() {
     setBackendOnline(status.online)
     setSupabaseConnected(status.supabaseConnected)
   }, [])
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setPath(window.location.pathname)
+      setShowLanding(window.location.pathname === "/")
+    }
+    window.addEventListener("popstate", handlePopState)
+    return () => window.removeEventListener("popstate", handlePopState)
+  }, [])
+
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      setAuthSession(null)
+      setShowLanding(true)
+      setAuthMode("login")
+      navigate("/", true)
+      void loadQueues()
+    }
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired)
+    return () =>
+      window.removeEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired)
+  }, [loadQueues, navigate])
+
+  useEffect(() => {
+    let active = true
+    void api.restoreSession().then((session) => {
+      if (!active) return
+      if (session) setAuthSession(session)
+      setAuthReady(true)
+      void loadQueues()
+    })
+    return () => {
+      active = false
+    }
+  }, [loadQueues])
+
+  useEffect(() => {
+    if (authSession) void loadQueues()
+  }, [authSession, loadQueues])
+
+  useEffect(() => {
+    if (!authReady) return
+    const requiredRole = pathRoles[path]
+    if (!requiredRole) return
+    if (!authSession || authSession.user.role !== requiredRole) {
+      navigate("/", true)
+      setShowLanding(true)
+      if (!authSession) setAuthMode("login")
+      return
+    }
+    setShowLanding(false)
+  }, [authReady, authSession, navigate, path])
 
   useEffect(() => {
     checkHealth()
@@ -140,8 +217,9 @@ export default function App() {
 
   // Validasi data walk-in
   const handleValidateWalkIn = async (id: number, data: Partial<Entry>) => {
-    await api.validateWalkIn(id, data)
+    const updatedEntry = await api.validateWalkIn(id, data)
     await loadQueues()
+    return updatedEntry
   }
 
   // Tambah walk-in baru langsung dari loket
@@ -153,16 +231,28 @@ export default function App() {
     cat: Cat
     priority: boolean
     channel: "Walk-In"
-  }) => {
-    await api.register(data)
+  }): Promise<Entry> => {
+    const newEntry = await api.register(data)
     await loadQueues()
+    return newEntry
   }
 
-  if (window.location.pathname === "/monitor") {
+  const handleLogout = useCallback(async () => {
+    try {
+      await api.logout()
+    } finally {
+      setAuthSession(null)
+      setShowLanding(true)
+      setAuthMode(null)
+      navigate("/", true)
+    }
+  }, [navigate])
+
+  if (path === "/monitor") {
     return <PublicMonitor queue={queue} backendOnline={backendOnline} />
   }
 
-  if (!role || showLanding) {
+  if (!authReady || !role || showLanding) {
     return (
       <>
         <Landing
@@ -170,11 +260,12 @@ export default function App() {
           backendOnline={backendOnline}
           onAuthRequested={setAuthMode}
           sessionRole={authSession?.user.role ?? null}
-          onDashboardRequested={() => setShowLanding(false)}
-          onLogout={() => {
-            setAuthSession(null)
-            setShowLanding(true)
+          onDashboardRequested={() => {
+            if (!authSession) return
+            navigate(dashboardPaths[authSession.user.role])
+            setShowLanding(false)
           }}
+          onLogout={() => void handleLogout()}
         />
         {authMode && (
           <AuthModal
@@ -201,11 +292,11 @@ export default function App() {
       {...dashboardVisuals[role]}
       backendOnline={backendOnline}
       supabaseConnected={supabaseConnected}
-      onHome={() => setShowLanding(true)}
-      onLogout={() => {
-        setAuthSession(null)
+      onHome={() => {
+        navigate("/")
         setShowLanding(true)
       }}
+      onLogout={() => void handleLogout()}
       onRefresh={loadQueues}
     >
       {role === "patient" && (
@@ -238,6 +329,10 @@ export default function App() {
               queue={queue}
               onValidateWalkIn={handleValidateWalkIn}
               onAddNewWalkIn={handleAddNewWalkIn}
+              onResetQueue={async () => {
+                const resetQueue = await api.resetQueues()
+                setQueue(resetQueue)
+              }}
             />
           ) : (
             <SystemMonitor queue={queue} onCallNext={handleCallNext} />

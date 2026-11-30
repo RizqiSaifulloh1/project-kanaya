@@ -13,13 +13,32 @@ const PORT = process.env.PORT || 5000
 // Middlewares
 app.use(
   cors({
-    origin: "*", // Izinkan semua akses lokal / client
+    origin(origin, callback) {
+      const allowedOrigins = (process.env.CLIENT_ORIGINS ?? "")
+        .split(",")
+        .map((value) => value.trim())
+        .filter(Boolean)
+      const isLocalDevelopmentOrigin =
+        origin && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+      if (!origin || allowedOrigins.includes(origin) || isLocalDevelopmentOrigin) {
+        callback(null, true)
+      } else {
+        callback(new Error("Origin tidak diizinkan oleh kebijakan CORS."))
+      }
+    },
     methods: ["GET", "POST", "PATCH", "PUT", "DELETE"],
     allowedHeaders: ["Content-Type", "Authorization"],
   }),
 )
 
-app.use(express.json())
+app.use(express.json({ limit: "32kb" }))
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff")
+  res.setHeader("X-Frame-Options", "DENY")
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin")
+  res.setHeader("Cache-Control", "no-store")
+  next()
+})
 
 // Health check endpoint
 app.get("/api/health", (_req, res) => {
@@ -38,13 +57,17 @@ app.use("/api/queues", queuesRouter)
 // Global Error Handler
 app.use(
   (
-    err: Error,
+    err: Error & { status?: number },
     _req: express.Request,
     res: express.Response,
     _next: express.NextFunction,
   ) => {
-    console.error("[Server Error]:", err.stack)
-    res.status(500).json({ success: false, error: "Internal Server Error" })
+    const status = err.status === 413 ? 413 : 500
+    if (status === 500) console.error("[Server Error]:", err.stack)
+    res.status(status).json({
+      success: false,
+      message: status === 413 ? "Ukuran request melebihi batas 32 KB." : "Internal Server Error",
+    })
   },
 )
 
