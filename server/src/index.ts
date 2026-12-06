@@ -3,7 +3,11 @@ import cors from "cors"
 import dotenv from "dotenv"
 import { authRouter, logDemoAccounts } from "./routes/auth.js"
 import { queuesRouter } from "./routes/queues.js"
-import { isSupabaseConfigured } from "./supabase.js"
+import {
+  isSupabaseAuthConfigured,
+  isSupabaseConfigured,
+  supabase,
+} from "./supabase.js"
 
 dotenv.config()
 
@@ -27,7 +31,8 @@ app.use(
       }
     },
     methods: ["GET", "POST", "PATCH", "PUT", "DELETE"],
-    allowedHeaders: ["Content-Type", "Authorization"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Refresh-Token"],
+    exposedHeaders: ["X-Auth-Token", "X-Auth-Refresh-Token"],
   }),
 )
 
@@ -45,7 +50,8 @@ app.get("/api/health", (_req, res) => {
   res.json({
     status: "ok",
     message: "Klinik Sehat Express API is running",
-    supabaseConnected: isSupabaseConfigured,
+    supabaseConnected: Boolean(supabase),
+    supabaseAuthConfigured: isSupabaseAuthConfigured,
     timestamp: new Date().toISOString(),
   })
 })
@@ -76,9 +82,11 @@ app.listen(PORT, () => {
   console.log(`📡 [Health Check] http://localhost:${PORT}/api/health`)
   console.log(
     `📋 [Mode Database] ${
-      isSupabaseConfigured
+      supabase
         ? "Supabase (PostgreSQL)"
-        : "In-Memory Development Mode"
+        : isSupabaseConfigured
+          ? "Konfigurasi Supabase belum lengkap"
+          : "In-Memory Development Mode"
     }`,
   )
   logDemoAccounts()

@@ -1,4 +1,6 @@
-export type Role = "patient" | "staff" | "doctor" | "system"
+import { hasNameDigits, isValidName, NAME_NUMBER_ERROR } from "../utils/name"
+
+export type Role = "patient" | "staff" | "doctor" | "admin" | "system"
 export type Cat = "JKN" | "Umum"
 export type Channel = "Online" | "Walk-In"
 export type QueueStatus = "Menunggu" | "Dipanggil" | "Selesai" | "Dilewati"
@@ -53,7 +55,11 @@ export const validate = (
   const nik = (e.nik || "").trim()
   const phone = (e.phone || "").trim()
 
-  if (!name) {
+  if (hasNameDigits(name)) {
+    f.name = NAME_NUMBER_ERROR
+  } else if (!isValidName(name)) {
+    f.name = "Nama hanya boleh berisi huruf, spasi, titik, koma, petik tunggal, atau tanda hubung"
+  } else if (!name) {
     f.name = "Nama lengkap wajib diisi"
   } else if (name.length < 3) {
     f.name = `Nama masih terlalu pendek (${name.length}/3 karakter)`

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { Entry, Cat } from '../types/queue'
 import { POLY, validate } from '../types/queue'
 import { Card } from '../components/ui/Card'
@@ -6,6 +6,7 @@ import { Btn } from '../components/ui/Btn'
 import { Badge } from '../components/ui/Badge'
 import { Field } from '../components/ui/Field'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
+import { sanitizeNameInput } from '../utils/name'
 
 interface StaffViewProps {
   queue: Entry[]
@@ -32,6 +33,7 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn, onResetQueu
   const [resetting, setResetting] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [printTicket, setPrintTicket] = useState<Entry | null>(null)
+  const nameInputRef = useRef<HTMLInputElement>(null)
 
   const walkins = queue.filter((q) => q.channel === 'Walk-In')
   const flagged = walkins.filter((w) => !w.ticket)
@@ -62,7 +64,11 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn, onResetQueu
   }
 
   const handleConfirm = async () => {
-    if (!edit || Object.keys(errs).length > 0) return
+    if (!edit) return
+    if (Object.keys(errs).length > 0) {
+      if (errs.name) nameInputRef.current?.focus()
+      return
+    }
 
     setSaving(true)
     setSaveError('')
@@ -141,7 +147,7 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn, onResetQueu
       </div>
 
       {/* Table Card */}
-      <Card className="mt-6 overflow-hidden">
+      <Card className="mt-6 w-full max-w-full">
         <div className="px-5 py-4 border-b border-line flex flex-wrap justify-between items-center gap-3 bg-gray-50/50">
           <div className="flex items-center gap-3">
             <h2 className="font-bold text-ink">Daftar Pasien Walk-In</h2>
@@ -188,7 +194,7 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn, onResetQueu
                     bad ? 'bg-red-50/30' : ''
                   }`}
                 >
-                  <div className="flex-1 min-w-48">
+                  <div className="w-full min-w-0 sm:flex-1">
                     <div className="flex items-center gap-2">
                       <p className="font-semibold text-ink">{w.name || '(Nama belum diisi)'}</p>
                       {w.priority && <Badge t="teal">Prioritas</Badge>}
@@ -207,7 +213,7 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn, onResetQueu
                     )}
                   </div>
 
-                  <div className="flex items-center gap-3">
+                  <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
                     {bad ? (
                       <Badge t="red">Data Belum Lengkap</Badge>
                     ) : (
@@ -238,11 +244,11 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn, onResetQueu
       {/* Modal Dialog Form Walk-In */}
       {edit && (
         <div
-          className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/40 p-4 pt-safe pb-safe backdrop-blur-sm animate-fadeIn"
+          className="fixed inset-0 z-50 flex items-start justify-center overflow-x-hidden overflow-y-auto bg-ink/40 p-3 pt-safe pb-safe backdrop-blur-sm animate-fadeIn sm:p-4"
           onClick={() => setEdit(null)}
         >
-          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-md">
-            <Card className="max-h-[85dvh] overflow-y-auto p-5 shadow-2xl sm:p-6">
+          <div onClick={(e) => e.stopPropagation()} className="my-4 w-[95%] max-w-md">
+            <Card className="h-auto w-full p-5 shadow-2xl sm:p-6">
               <h3 className="text-lg font-bold text-ink">
                 {isNew ? 'Registrasi Pasien Walk-In Baru' : 'Koreksi & Konfirmasi Data Pasien'}
               </h3>
@@ -267,9 +273,15 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn, onResetQueu
               <div className="mt-4 space-y-3.5">
                 <Field
                   label="Nama Lengkap"
+                  inputRef={nameInputRef}
                   value={edit.name}
                   error={errs.name}
-                  onChange={(e) => setEdit({ ...edit, name: e.target.value })}
+                  onChange={(e) =>
+                    setEdit({
+                      ...edit,
+                      name: sanitizeNameInput(e.target.value),
+                    })
+                  }
                   placeholder="Sesuai KTP"
                   required
                 />
@@ -338,7 +350,7 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn, onResetQueu
                   Batal
                 </Btn>
                 <Btn
-                  disabled={Object.keys(errs).length > 0 || saving}
+                  disabled={saving}
                   onClick={handleConfirm}
                 >
                   {saving ? 'Menerbitkan…' : isNew ? 'Terbitkan Tiket' : 'Konfirmasi & Terbitkan Tiket'}
@@ -349,8 +361,8 @@ export function StaffView({ queue, onValidateWalkIn, onAddNewWalkIn, onResetQueu
         </div>
       )}
       {printTicket && (
-        <div className="fixed inset-0 z-[55] grid place-items-center bg-ink/50 p-4 pt-safe pb-safe">
-          <Card className="print-ticket w-full max-w-sm overflow-hidden text-center">
+        <div className="fixed inset-0 z-[55] flex items-start justify-center overflow-x-hidden overflow-y-auto bg-ink/50 p-3 pt-safe pb-safe sm:p-4">
+          <Card className="print-ticket my-4 h-auto w-[95%] max-w-sm text-center">
             <div className="border-t-4 border-accent bg-linear-to-br from-primary to-primary-dark px-6 py-7 text-white">
               <p className="text-sm font-medium text-white/80">Tiket Antrean Terbit</p>
               <p className="mt-3 text-6xl font-extrabold tracking-tight">

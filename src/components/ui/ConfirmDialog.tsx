@@ -20,7 +20,7 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   return (
     <div
-      className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/55 p-4 pt-safe pb-safe backdrop-blur-sm"
+      className="fixed inset-0 z-[60] flex items-start justify-center overflow-x-hidden overflow-y-auto bg-slate-950/55 p-3 pt-safe pb-safe backdrop-blur-sm sm:p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onCancel()
       }}
@@ -30,7 +30,7 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
         aria-describedby="confirm-dialog-description"
-        className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl"
+        className="my-4 h-auto w-[95%] max-w-sm rounded-2xl bg-white p-5 shadow-2xl sm:p-6"
       >
         <h2 id="confirm-dialog-title" className="text-lg font-bold text-ink">
           {title}

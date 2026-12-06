@@ -15,7 +15,15 @@
 
 @layer base {
   html { scroll-behavior: smooth; }
-  body { @apply bg-canvas text-ink font-sans antialiased; }
+  body {
+    @apply bg-canvas text-ink font-sans antialiased;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+  #root {
+    width: 100%;
+    min-height: 100vh;
+  }
   button { cursor: pointer; }
 }
 

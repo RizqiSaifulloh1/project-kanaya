@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import type { InputHTMLAttributes, ReactNode } from 'react'
+import type { InputHTMLAttributes, ReactNode, Ref } from 'react'
 
 export interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
   label: string
@@ -7,6 +7,7 @@ export interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
   labelAction?: ReactNode
   leadingIcon?: ReactNode
   trailingAction?: ReactNode
+  inputRef?: Ref<HTMLInputElement>
 }
 
 export const Field = ({
@@ -15,6 +16,7 @@ export const Field = ({
   labelAction,
   leadingIcon,
   trailingAction,
+  inputRef,
   ...p
 }: FieldProps) => {
   const generatedId = useId()
@@ -39,17 +41,20 @@ export const Field = ({
         )}
         <input
           {...p}
+          ref={inputRef}
           id={inputId}
           aria-invalid={Boolean(error)}
           aria-describedby={error ? `${inputId}-error` : undefined}
-          className={`h-11 w-full rounded-xl border bg-white text-sm outline-none transition placeholder:text-gray-400 hover:border-primary/60 focus:border-primary focus:ring-4 focus:ring-primary/15 ${
+          className={`h-11 w-full rounded-xl border bg-white text-sm outline-none transition placeholder:text-gray-400 focus:ring-4 focus:ring-primary/15 ${
             leadingIcon
               ? `pl-10 ${trailingAction ? 'pr-11' : 'pr-3.5'}`
               : trailingAction
                 ? 'pl-3.5 pr-11'
                 : 'px-3.5'
           } ${
-            error ? 'border-red-400 bg-red-50/40' : 'border-line'
+            error
+              ? 'border-red-500 bg-red-50/40 focus:border-red-600'
+              : 'border-line hover:border-primary/60 focus:border-primary'
           }`}
         />
         {trailingAction && (
@@ -61,7 +66,7 @@ export const Field = ({
       {error && (
         <span
           id={`${inputId}-error`}
-          className="mt-1 block text-[13px] font-medium text-red-600"
+          className="text-red-600 text-xs mt-1 font-medium block"
         >
           {error}
         </span>

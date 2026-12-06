@@ -131,8 +131,8 @@ export const Shell = ({
           </div>
         </div>
       </header>
-      <main className="relative z-10 mx-auto max-w-6xl px-5 py-8 max-[390px]:px-4 max-[390px]:py-4">
-        <section className="relative mb-8 h-36 overflow-hidden rounded-2xl border border-white/70 bg-linear-to-br from-emerald-50 via-white to-slate-100 shadow-md md:h-44 max-[390px]:mb-4 max-[390px]:h-28">
+      <main className="relative z-10 mx-auto w-full max-w-6xl box-border px-5 py-8 max-[390px]:px-4 max-[390px]:py-4">
+        <section className="relative mb-8 h-auto min-h-36 rounded-2xl border border-white/70 bg-linear-to-br from-emerald-50 via-white to-slate-100 shadow-md md:min-h-44 max-[390px]:mb-4">
           {imageAvailable && (
             <img
               src={backgroundImage}
@@ -143,7 +143,7 @@ export const Shell = ({
             />
           )}
           <div className="absolute inset-0 bg-linear-to-r from-emerald-900/95 via-emerald-800/80 to-transparent" />
-          <div className="relative z-10 flex h-full max-w-2xl flex-col justify-center p-5 text-white sm:p-7 max-[390px]:p-3">
+          <div className="relative z-10 flex min-h-36 max-w-2xl flex-col justify-center p-5 text-white sm:p-7 md:min-h-44 max-[390px]:p-3">
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl md:text-3xl">
               {welcomeTitle}
             </h1>

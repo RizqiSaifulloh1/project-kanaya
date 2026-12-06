@@ -217,7 +217,7 @@ export function SystemMonitor({ queue, onCallNext }: SystemMonitorProps) {
           {/* Quick List: Pasien Dalam Antrean */}
           <Card className="p-5 flex-1">
             <h3 className="font-bold text-ink text-sm">Urutan Menunggu Berikutnya</h3>
-            <div className="mt-3 divide-y divide-line max-h-48 overflow-y-auto pr-1">
+            <div className="mt-3 divide-y divide-line pr-1">
               {active.filter((q) => q.status === 'Menunggu').length === 0 ? (
               <p className="text-xs text-muted py-3 text-center">Belum ada antrean menunggu.</p>
               ) : (
@@ -229,12 +229,12 @@ export function SystemMonitor({ queue, onCallNext }: SystemMonitorProps) {
                       (a.timestamp ?? a.id) - (b.timestamp ?? b.id),
                   )
                   .map((item, idx) => (
-                    <div key={item.id} className="py-2 flex items-center justify-between text-xs">
-                      <div>
+                    <div key={item.id} className="flex items-center justify-between gap-2 py-2 text-xs">
+                      <div className="min-w-0 flex-1">
                         <span className="font-semibold text-ink">
                           {idx + 1}. {item.ticket}
                         </span>
-                        <span className="text-muted ml-2">{item.name}</span>
+                        <span className="ml-2 break-words text-muted">{item.name}</span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         {item.priority && <Badge t="teal">Prioritas</Badge>}

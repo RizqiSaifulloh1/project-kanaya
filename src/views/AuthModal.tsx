@@ -1,10 +1,16 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { FormEvent, ReactNode } from "react"
 import { Logo } from "../components/ui/Logo"
 import { Btn } from "../components/ui/Btn"
 import { Field } from "../components/ui/Field"
 import { api } from "../services/api"
 import type { AuthSession } from "../types/auth"
+import {
+  hasNameDigits,
+  isValidName,
+  NAME_NUMBER_ERROR,
+  sanitizeNameInput,
+} from "../utils/name"
 
 export type AuthMode = "login" | "register"
 
@@ -115,6 +121,7 @@ export function AuthModal({
   const [resetErrors, setResetErrors] = useState<Record<string, string>>({})
   const [resetError, setResetError] = useState("")
   const [resetSuccess, setResetSuccess] = useState(false)
+  const nameInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -136,6 +143,10 @@ export function AuthModal({
     isRegistration = mode === "register",
   ): string | undefined => {
     if (field === "name") {
+      if (hasNameDigits(value)) return NAME_NUMBER_ERROR
+      if (!isValidName(value)) {
+        return "Nama hanya boleh berisi huruf, spasi, titik, koma, petik tunggal, atau tanda hubung."
+      }
       if (!value.trim()) return "Nama lengkap wajib diisi."
       if (value.trim().length < 3) return "Nama lengkap minimal 3 karakter."
       if (value.trim().length > 120) return "Nama lengkap maksimal 120 karakter."
@@ -258,7 +269,10 @@ export function AuthModal({
     }
 
     setErrors(nextErrors)
-    if (Object.keys(nextErrors).length > 0) return
+    if (Object.keys(nextErrors).length > 0) {
+      if (nextErrors.name) nameInputRef.current?.focus()
+      return
+    }
 
     setSubmitting(true)
     setFormError("")
@@ -402,7 +416,7 @@ export function AuthModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 px-3 py-4 pt-safe pb-safe backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-x-hidden overflow-y-auto bg-slate-950/60 px-3 py-4 pt-safe pb-safe backdrop-blur-sm sm:p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
@@ -411,7 +425,7 @@ export function AuthModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="auth-modal-title"
-        className="mx-auto flex max-h-[85vh] w-[94vw] max-w-md flex-col overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl md:max-h-[calc(100dvh-2rem)] md:w-full md:max-w-5xl md:flex-row md:overflow-hidden md:rounded-3xl md:p-0"
+        className="mx-auto my-4 flex h-auto w-[95%] max-w-md flex-col rounded-2xl bg-white p-5 shadow-2xl md:w-full md:max-w-5xl md:flex-row md:rounded-3xl md:p-0"
       >
         <aside
           className="relative hidden w-[39%] shrink-0 flex-col justify-between overflow-hidden bg-emerald-950 bg-cover bg-center p-8 text-white md:flex lg:p-10"
@@ -593,11 +607,14 @@ export function AuthModal({
                 {mode === "register" && (
                   <Field
                     label="Nama Lengkap"
+                    inputRef={nameInputRef}
                     placeholder="Sesuai KTP"
                     value={name}
                     error={errors.name}
                     leadingIcon={<Icon name="user" />}
-                    onChange={(event) => updateField("name", event.target.value)}
+                    onChange={(event) =>
+                      updateField("name", sanitizeNameInput(event.target.value))
+                    }
                     autoComplete="name"
                     required
                   />

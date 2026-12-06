@@ -141,7 +141,7 @@ export function DoctorView({
       </section>
 
       <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
-        <Card className="overflow-hidden">
+        <Card className="w-full max-w-full">
           <div className="bg-linear-to-br from-primary to-primary-dark p-6 text-white sm:p-8">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>

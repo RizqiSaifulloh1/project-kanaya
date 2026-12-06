@@ -1,7 +1,8 @@
-export type AuthRole = "pasien" | "staf" | "dokter"
+export type AuthRole = "pasien" | "staf" | "dokter" | "admin"
 
 export interface AuthSession {
   sessionToken: string
+  refreshToken?: string
   user: {
     id: string
 

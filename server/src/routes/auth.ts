@@ -8,11 +8,16 @@ import {
 } from "node:crypto"
 import type { NextFunction } from "express"
 
-import { isSupabaseConfigured } from "../supabase.js"
+import {
+  createSupabaseAuthClient,
+  isSupabaseAuthConfigured,
+  isSupabaseConfigured,
+  supabase,
+} from "../supabase.js"
 
-type AccountRole = "pasien" | "staf" | "dokter"
+type AccountRole = "pasien" | "staf" | "dokter" | "admin"
 
-interface Account {
+interface AuthAccount {
   id: string
 
   identifier: string
@@ -21,15 +26,36 @@ interface Account {
   name: string
 
   role: AccountRole
-
-  salt: Buffer
-
-  passwordHash: Buffer
-
   poly?: string
 }
 
+interface Account extends AuthAccount {
+  salt: Buffer
+  passwordHash: Buffer
+}
+
+interface SupabaseAccountProfile extends AuthAccount {
+  authEmail: string
+}
+
+function isAccountRole(value: unknown): value is AccountRole {
+  return (
+    value === "pasien" ||
+    value === "staf" ||
+    value === "dokter" ||
+    value === "admin"
+  )
+}
+
 const demoCredentials = [
+  {
+    id: "demo-admin",
+    identifier: "admin@nayaka.test",
+    whatsapp: "081355500000",
+    password: "Admin123!",
+    name: "Administrator Klinik",
+    role: "admin",
+  },
   {
     id: "demo-staff",
 
@@ -72,8 +98,9 @@ const SESSION_TTL_MS = 8 * 60 * 60 * 1000
 declare global {
   namespace Express {
     interface Request {
-      authAccount?: Account
+      authAccount?: AuthAccount
       authToken?: string
+      authRefreshToken?: string
     }
   }
 }
@@ -125,7 +152,7 @@ function sanitizeUserText(value: string): string {
 }
 
 function createAccount(
-  account: Omit<Account, "salt" | "passwordHash"> & { password: string },
+  account: Omit<AuthAccount, "salt" | "passwordHash"> & { password: string },
 ): Account {
   const salt = randomBytes(16)
 
@@ -150,15 +177,85 @@ function createAccount(
   }
 }
 
+const accountProfileColumns =
+  "auth_user_id, identifier, auth_email, whatsapp, name, role, poly"
+
+function parseSupabaseAccountProfile(
+  value: unknown,
+): SupabaseAccountProfile | null {
+  if (typeof value !== "object" || value === null) return null
+  const profile = value as Record<string, unknown>
+  if (
+    typeof profile.auth_user_id !== "string" ||
+    typeof profile.identifier !== "string" ||
+    typeof profile.auth_email !== "string" ||
+    typeof profile.whatsapp !== "string" ||
+    typeof profile.name !== "string" ||
+    !isAccountRole(profile.role) ||
+    (profile.poly !== null && typeof profile.poly !== "string")
+  ) {
+    return null
+  }
+
+  return {
+    id: profile.auth_user_id,
+    identifier: profile.identifier,
+    authEmail: profile.auth_email,
+    whatsapp: profile.whatsapp,
+    name: profile.name,
+    role: profile.role,
+    ...(typeof profile.poly === "string" ? { poly: profile.poly } : {}),
+  }
+}
+
+async function findSupabaseProfileByIdentifier(
+  identifier: string,
+): Promise<SupabaseAccountProfile | null> {
+  if (!supabase) return null
+  const byIdentifier = await supabase
+    .from("account_profiles")
+    .select(accountProfileColumns)
+    .eq("identifier", identifier)
+    .maybeSingle()
+  if (byIdentifier.error) throw byIdentifier.error
+  if (byIdentifier.data) return parseSupabaseAccountProfile(byIdentifier.data)
+
+  const byEmail = await supabase
+    .from("account_profiles")
+    .select(accountProfileColumns)
+    .eq("auth_email", identifier)
+    .maybeSingle()
+  if (byEmail.error) throw byEmail.error
+  return parseSupabaseAccountProfile(byEmail.data)
+}
+
+async function findSupabaseProfileByUserId(
+  userId: string,
+): Promise<SupabaseAccountProfile | null> {
+  if (!supabase) return null
+  const { data, error } = await supabase
+    .from("account_profiles")
+    .select(accountProfileColumns)
+    .eq("auth_user_id", userId)
+    .maybeSingle()
+  if (error) throw error
+  return parseSupabaseAccountProfile(data)
+}
+
 const memoryAccounts: Account[] = isSupabaseConfigured
   ? []
-  : demoCredentials.map((account) =>
-      createAccount({
-        ...account,
+  : demoCredentials
+      .filter(
+        (account) =>
+          process.env.NODE_ENV !== "production" || account.role !== "admin",
+      )
+      .map((account) =>
+        createAccount({
+          ...account,
 
-        identifier: account.identifier.toLowerCase(),
-      }),
-    )
+          identifier: account.identifier.toLowerCase(),
+        }),
+      )
 
 export const authRouter = Router()
 
@@ -183,9 +280,23 @@ export function logDemoAccounts(): void {
 function sendUnsupportedSupabaseAuth(res: Response): void {
   res.status(503).json({
     success: false,
-
     message:
-      "Autentikasi akun Supabase belum dikonfigurasi. Login demo hanya tersedia saat server berjalan dalam Memory Mode.",
+      "SUPABASE_ANON_KEY dan SUPABASE_SERVICE_ROLE_KEY wajib dikonfigurasi untuk autentikasi Supabase.",
+  })
+}
+
+function sendUnsupportedSupabasePatientRegistration(res: Response): void {
+  res.status(503).json({
+    success: false,
+    message: "Pendaftaran akun pasien melalui Supabase belum dikonfigurasi.",
+  })
+}
+
+function sendUnsupportedSupabasePasswordReset(res: Response): void {
+  res.status(503).json({
+    success: false,
+    message:
+      "Pemulihan kata sandi melalui formulir belum dikonfigurasi untuk Supabase. Hubungi admin klinik.",
   })
 }
 
@@ -219,35 +330,110 @@ function sendSession(res: Response, account: Account, status = 200): void {
   })
 }
 
+function sendSupabaseSession(
+  res: Response,
+  profile: SupabaseAccountProfile,
+  session: { access_token: string; refresh_token: string },
+  status = 200,
+): void {
+  res.status(status).json({
+    success: true,
+    data: {
+      sessionToken: session.access_token,
+      refreshToken: session.refresh_token,
+      user: {
+        id: profile.id,
+        identifier: profile.identifier,
+        name: profile.name,
+        role: profile.role,
+        ...(profile.poly ? { poly: profile.poly } : {}),
+      },
+    },
+  })
+}
+
 export function requireRoles(...roles: AccountRole[]) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    const authorization = req.header("authorization") ?? ""
-    const token = authorization.match(/^Bearer ([a-f\d]{64})$/i)?.[1]
-    const session = token ? sessions.get(token) : undefined
-    if (!token || !session || session.expiresAt <= Date.now()) {
-      if (token) sessions.delete(token)
-      res.status(401).json({ success: false, message: "Silakan masuk untuk melanjutkan." })
-      return
-    }
+    void (async () => {
+      const token = req.header("authorization")?.match(/^Bearer (\S+)$/)?.[1]
+      if (!token || token.length > 8192) {
+        res.status(401).json({
+          success: false,
+          message: "Silakan masuk untuk melanjutkan.",
+        })
+        return
+      }
 
-    const account = memoryAccounts.find((item) => item.id === session.accountId)
-    if (!account) {
-      sessions.delete(token)
-      res.status(401).json({ success: false, message: "Sesi tidak lagi berlaku." })
-      return
-    }
-    if (!roles.includes(account.role)) {
-      res.status(403).json({ success: false, message: "Peran Anda tidak diizinkan untuk tindakan ini." })
-      return
-    }
+      const session = sessions.get(token)
+      let account: AuthAccount | undefined
+      if (session && session.expiresAt > Date.now()) {
+        account = memoryAccounts.find((item) => item.id === session.accountId)
+      } else if (session) {
+        sessions.delete(token)
+      }
 
-    req.authAccount = account
-    req.authToken = token
-    next()
+      let authenticatedToken = token
+      let authenticatedRefreshToken =
+        req.header("x-refresh-token")?.slice(0, 4096) ?? ""
+
+      if (!account && isSupabaseConfigured) {
+        if (!isSupabaseAuthConfigured || !supabase) {
+          sendUnsupportedSupabaseAuth(res)
+          return
+        }
+
+        const { data: userData, error: userError } =
+          await supabase.auth.getUser(token)
+        let user = userError ? null : userData.user
+
+        if (!user && authenticatedRefreshToken) {
+          const { data, error } = await createSupabaseAuthClient().auth.refreshSession({
+            refresh_token: authenticatedRefreshToken,
+          })
+          if (!error && data.session && data.user) {
+            user = data.user
+            authenticatedToken = data.session.access_token
+            authenticatedRefreshToken = data.session.refresh_token
+            res.setHeader("X-Auth-Token", authenticatedToken)
+            res.setHeader("X-Auth-Refresh-Token", authenticatedRefreshToken)
+          }
+        }
+
+        if (!user) {
+          res.status(401).json({
+            success: false,
+            message: "Sesi tidak valid atau telah berakhir. Silakan masuk kembali.",
+          })
+          return
+        }
+
+        account = (await findSupabaseProfileByUserId(user.id)) ?? undefined
+      }
+
+      if (!account) {
+        res.status(401).json({
+          success: false,
+          message: "Sesi tidak lagi berlaku.",
+        })
+        return
+      }
+      if (!roles.includes(account.role)) {
+        res.status(403).json({
+          success: false,
+          message: "Peran Anda tidak diizinkan untuk tindakan ini.",
+        })
+        return
+      }
+
+      req.authAccount = account
+      req.authToken = authenticatedToken
+      req.authRefreshToken = authenticatedRefreshToken || undefined
+      next()
+    })().catch(next)
   }
 }
 
-authRouter.get("/session", requireRoles("pasien", "staf", "dokter"), (req, res) => {
+authRouter.get("/session", requireRoles("pasien", "staf", "dokter", "admin"), (req, res) => {
   const account = req.authAccount
   if (!account) {
     res.status(401).json({ success: false, message: "Sesi tidak lagi berlaku." })
@@ -257,6 +443,7 @@ authRouter.get("/session", requireRoles("pasien", "staf", "dokter"), (req, res) 
     success: true,
     data: {
       sessionToken: req.authToken,
+      ...(req.authRefreshToken ? { refreshToken: req.authRefreshToken } : {}),
       user: {
         id: account.id,
         identifier: account.identifier,
@@ -268,15 +455,328 @@ authRouter.get("/session", requireRoles("pasien", "staf", "dokter"), (req, res) 
   })
 })
 
-authRouter.post("/logout", requireRoles("pasien", "staf", "dokter"), (req, res) => {
-  if (req.authToken) sessions.delete(req.authToken)
+authRouter.post("/logout", requireRoles("pasien", "staf", "dokter", "admin"), (req, res) => {
+  if (req.authToken && sessions.has(req.authToken)) {
+    sessions.delete(req.authToken)
+    res.json({ success: true })
+    return
+  }
+  if (isSupabaseAuthConfigured && supabase && req.authAccount) {
+    void supabase.auth.admin
+      .signOut(req.authAccount.id, "local")
+      .then(({ error }) => {
+        if (error) {
+          console.error("Gagal mencabut sesi Supabase:", error.message)
+          res.status(500).json({
+            success: false,
+            message: "Sesi gagal dicabut dari Supabase.",
+          })
+          return
+        }
+        res.json({ success: true })
+      })
+      .catch((error: unknown) => {
+        console.error("Gagal mencabut sesi Supabase:", error)
+        res.status(500).json({
+          success: false,
+          message: "Sesi gagal dicabut dari Supabase.",
+        })
+      })
+    return
+  }
   res.json({ success: true })
 })
 
-authRouter.post("/login", (req: Request, res: Response): void => {
-  if (isSupabaseConfigured) {
-    sendUnsupportedSupabaseAuth(res)
+authRouter.post(
+  "/accounts",
+  requireRoles("admin"),
+  (req: Request, res: Response, next: NextFunction): void => {
+    const role = req.body?.role
+    const identifier =
+      typeof req.body?.identifier === "string"
+        ? req.body.identifier.trim().toLowerCase()
+        : ""
+    const authEmail =
+      role === "dokter"
+        ? identifier
+        : typeof req.body?.authEmail === "string"
+          ? req.body.authEmail.trim().toLowerCase()
+          : ""
+    const name =
+      typeof req.body?.name === "string" ? sanitizeUserText(req.body.name) : ""
+    const whatsapp =
+      typeof req.body?.whatsapp === "string"
+        ? normalizeWhatsApp(req.body.whatsapp)
+        : ""
+    const password =
+      typeof req.body?.password === "string" ? req.body.password : ""
+    const poly =
+      typeof req.body?.poly === "string" ? req.body.poly.trim() : ""
 
+    if (role !== "staf" && role !== "dokter") {
+      res.status(400).json({
+        success: false,
+        message: "Role akun baru harus staf atau dokter.",
+      })
+      return
+    }
+
+    const validIdentifier =
+      role === "staf"
+        ? /^[a-z0-9._-]{3,30}$/.test(identifier)
+        : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier)
+    if (!validIdentifier) {
+      res.status(400).json({
+        success: false,
+        message:
+          role === "staf"
+            ? "ID petugas harus 3–30 karakter dan hanya berisi huruf, angka, titik, garis bawah, atau tanda hubung."
+            : "Email dokter tidak valid.",
+      })
+      return
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(authEmail)) {
+      res.status(400).json({
+        success: false,
+        message: "Email login akun tidak valid.",
+      })
+      return
+    }
+
+    if (/\d/.test(name)) {
+      res.status(400).json({
+        success: false,
+        message: "Nama tidak bisa diisi angka, silakan gunakan huruf saja.",
+      })
+      return
+    }
+
+    if (!/^[\p{L}.,'\- ]+$/u.test(name)) {
+      res.status(400).json({
+        success: false,
+        message:
+          "Nama hanya boleh berisi huruf, spasi, titik, koma, petik tunggal, atau tanda hubung.",
+      })
+      return
+    }
+
+    if (name.length < 3 || name.length > 120) {
+      res.status(400).json({
+        success: false,
+        message: "Nama harus terdiri dari 3–120 karakter.",
+      })
+      return
+    }
+
+    if (!/^08\d{8,11}$/.test(whatsapp)) {
+      res.status(400).json({
+        success: false,
+        message: "Nomor WhatsApp harus berformat 08 dan terdiri dari 10–13 digit.",
+      })
+      return
+    }
+
+    if (password.length < 8 || password.length > 128) {
+      res.status(400).json({
+        success: false,
+        message: "Kata sandi harus terdiri dari 8–128 karakter.",
+      })
+      return
+    }
+
+    if (role === "dokter" && !["Umum", "Gigi", "Anak"].includes(poly)) {
+      res.status(400).json({
+        success: false,
+        message: "Poli dokter tidak valid.",
+      })
+      return
+    }
+
+    if (memoryAccounts.some((account) => account.identifier === identifier)) {
+      res.status(409).json({
+        success: false,
+        message: "ID petugas atau email tersebut sudah terdaftar.",
+      })
+      return
+    }
+
+    if (isSupabaseConfigured) {
+      if (!isSupabaseAuthConfigured || !supabase) {
+        sendUnsupportedSupabaseAuth(res)
+        return
+      }
+
+      void (async () => {
+        const existingIdentifier =
+          await findSupabaseProfileByIdentifier(identifier)
+        const existingEmail = await findSupabaseProfileByIdentifier(authEmail)
+        if (existingIdentifier || existingEmail) {
+          res.status(409).json({
+            success: false,
+            message: "ID petugas atau email tersebut sudah terdaftar.",
+          })
+          return
+        }
+
+        const { data: authData, error: authError } =
+          await supabase.auth.admin.createUser({
+            email: authEmail,
+            password,
+            email_confirm: true,
+            user_metadata: { name, whatsapp },
+          })
+        if (authError || !authData.user) {
+          if (authError) {
+            console.error(
+              "Supabase menolak pembuatan akun Auth:",
+              authError.message,
+            )
+          }
+          res.status(400).json({
+            success: false,
+            message:
+              "Supabase gagal membuat akun. Periksa email dan konfigurasi Auth.",
+          })
+          return
+        }
+
+        const { error: profileError } = await supabase
+          .from("account_profiles")
+          .insert({
+            auth_user_id: authData.user.id,
+            identifier,
+            auth_email: authEmail,
+            name,
+            whatsapp,
+            role,
+            poly: role === "dokter" ? poly : null,
+          })
+
+        if (profileError) {
+          const { error: cleanupError } =
+            await supabase.auth.admin.deleteUser(authData.user.id)
+          if (cleanupError) {
+            console.error(
+              "Gagal membersihkan user Auth setelah penyimpanan profil gagal:",
+              cleanupError.message,
+            )
+            res.status(500).json({
+              success: false,
+              message:
+                "Profil akun gagal disimpan dan akun Auth tidak dapat dibersihkan. Hubungi administrator Supabase.",
+            })
+            return
+          }
+          if (profileError.code === "23505") {
+            res.status(409).json({
+              success: false,
+              message: "ID petugas atau email tersebut sudah terdaftar.",
+            })
+            return
+          }
+          console.error(
+            "Gagal menyimpan profil akun Supabase:",
+            profileError.message,
+          )
+          res.status(500).json({
+            success: false,
+            message: "Profil akun gagal disimpan ke Supabase.",
+          })
+          return
+        }
+
+        res.status(201).json({ success: true })
+      })().catch(next)
+      return
+    }
+
+    const account = createAccount({
+      id: randomUUID(),
+      identifier,
+      whatsapp,
+      password,
+      name,
+      role,
+      ...(role === "dokter" ? { poly } : {}),
+    })
+    memoryAccounts.push(account)
+
+    res.status(201).json({
+      success: true,
+      data: {
+        id: account.id,
+        identifier: account.identifier,
+        name: account.name,
+        role: account.role,
+        ...(account.poly ? { poly: account.poly } : {}),
+      },
+    })
+  },
+)
+
+async function loginWithSupabase(req: Request, res: Response): Promise<void> {
+  if (!isSupabaseAuthConfigured || !supabase) {
+    sendUnsupportedSupabaseAuth(res)
+    return
+  }
+
+  const identifier =
+    typeof req.body?.identifier === "string"
+      ? req.body.identifier.trim().toLowerCase()
+      : ""
+  const password =
+    typeof req.body?.password === "string" ? req.body.password : ""
+  const attemptKey = rateLimitKey(req, "login", identifier || "unknown")
+
+  if (isRateLimited(attemptKey)) {
+    res.status(429).json({
+      success: false,
+      message: "Terlalu banyak percobaan gagal. Coba lagi dalam satu menit.",
+    })
+    return
+  }
+  if (!identifier || !password || identifier.length > 254 || password.length > 128) {
+    res.status(400).json({
+      success: false,
+      message: "ID/email dan kata sandi wajib diisi dengan format yang valid.",
+    })
+    return
+  }
+
+  const profile = await findSupabaseProfileByIdentifier(identifier)
+  if (!profile || profile.role === "pasien") {
+    recordFailedAttempt(attemptKey)
+    res.status(401).json({
+      success: false,
+      message: "Kredensial tidak ditemukan atau tidak sesuai.",
+    })
+    return
+  }
+
+  const { data, error } = await createSupabaseAuthClient().auth.signInWithPassword({
+    email: profile.authEmail,
+    password,
+  })
+  if (error || !data.session || data.user.id !== profile.id) {
+    recordFailedAttempt(attemptKey)
+    res.status(401).json({
+      success: false,
+      message: "Kredensial tidak ditemukan atau tidak sesuai.",
+    })
+    return
+  }
+
+  clearFailedAttempts(attemptKey)
+  sendSupabaseSession(res, profile, {
+    access_token: data.session.access_token,
+    refresh_token: data.session.refresh_token,
+  })
+}
+
+authRouter.post("/login", (req: Request, res: Response, next: NextFunction): void => {
+  if (isSupabaseConfigured) {
+    void loginWithSupabase(req, res).catch(next)
     return
   }
 
@@ -358,7 +858,7 @@ authRouter.post("/login", (req: Request, res: Response): void => {
 
 authRouter.post("/register", (req: Request, res: Response): void => {
   if (isSupabaseConfigured) {
-    sendUnsupportedSupabaseAuth(res)
+    sendUnsupportedSupabasePatientRegistration(res)
 
     return
   }
@@ -467,7 +967,7 @@ authRouter.post("/register", (req: Request, res: Response): void => {
 
 authRouter.post("/verify-reset", (req: Request, res: Response): void => {
   if (isSupabaseConfigured) {
-    sendUnsupportedSupabaseAuth(res)
+    sendUnsupportedSupabasePasswordReset(res)
 
     return
   }
@@ -539,7 +1039,7 @@ authRouter.post("/verify-reset", (req: Request, res: Response): void => {
 
 authRouter.post("/reset-password", (req: Request, res: Response): void => {
   if (isSupabaseConfigured) {
-    sendUnsupportedSupabaseAuth(res)
+    sendUnsupportedSupabasePasswordReset(res)
 
     return
   }

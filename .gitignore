@@ -35,6 +35,7 @@ lerna-debug.log*
 # 5. EDITOR & IDE CONFIGURATION (Pengaturan spesifik komputer developer)
 .vscode/*
 !.vscode/extensions.json
+!.vscode/settings.json
 .idea/
 *.suo
 *.ntvs*

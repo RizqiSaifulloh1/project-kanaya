@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { Entry, Cat } from '../types/queue'
 import { POLY, validate } from '../types/queue'
@@ -7,6 +7,7 @@ import { Btn } from '../components/ui/Btn'
 import { Badge } from '../components/ui/Badge'
 import { Field } from '../components/ui/Field'
 import { Pipeline } from '../components/ui/Pipeline'
+import { sanitizeNameInput } from '../utils/name'
 
 const emptyForm = {
   name: '',
@@ -40,6 +41,7 @@ export function PatientView({ queue, onRegister }: PatientViewProps) {
   const [loading, setLoading] = useState(false)
   const [notice, setNotice] = useState('')
   const [requestError, setRequestError] = useState('')
+  const nameInputRef = useRef<HTMLInputElement>(null)
 
   const set = (k: string, v: unknown) => {
     setRequestError('')
@@ -61,7 +63,10 @@ export function PatientView({ queue, onRegister }: PatientViewProps) {
     if (step === 0) {
       const e = validate(f)
       setErrs(e)
-      if (Object.keys(e).length > 0) return
+      if (Object.keys(e).length > 0) {
+        if (e.name) nameInputRef.current?.focus()
+        return
+      }
     }
     if (step < 2) {
       return setStep(step + 1)
@@ -234,7 +239,7 @@ export function PatientView({ queue, onRegister }: PatientViewProps) {
   if (view === 'ticket' && mine) {
     return (
       <div className="print-ticket mx-auto w-full max-w-md">
-        <Card className="overflow-hidden shadow-xl border-primary/20">
+        <Card className="w-full max-w-full shadow-xl border-primary/20">
           <div className="border-t-4 border-accent bg-linear-to-br from-primary to-primary-dark px-5 py-5 text-center text-white sm:px-6 sm:py-7">
             <Badge t="green" className="bg-white/20 text-white font-bold">
               Tiket Antrean Terbit
@@ -354,8 +359,9 @@ export function PatientView({ queue, onRegister }: PatientViewProps) {
         <div className="space-y-4">
           <Field
             label="Nama Lengkap Pasien"
+            inputRef={nameInputRef}
             value={f.name}
-            onChange={(e) => set('name', e.target.value)}
+            onChange={(e) => set('name', sanitizeNameInput(e.target.value))}
             error={errs.name}
             placeholder="Sesuai KTP"
             required

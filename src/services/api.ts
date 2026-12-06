@@ -9,6 +9,7 @@ const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || ""
 const STORAGE_KEY = "nayaka_queue_local_v1"
 const LEGACY_STORAGE_KEY = "klinik_sehat_queue_local"
 const SESSION_STORAGE_KEY = "nayaka_session_token"
+const SESSION_REFRESH_TOKEN_KEY = "nayaka_refresh_token"
 const SESSION_EXPIRED_EVENT = "nayaka:session-expired"
 
 if (typeof window !== "undefined") {
@@ -22,13 +23,22 @@ let authToken =
   typeof window === "undefined"
     ? ""
     : window.sessionStorage.getItem(SESSION_STORAGE_KEY) ?? ""
+let refreshToken =
+  typeof window === "undefined"
+    ? ""
+    : window.sessionStorage.getItem(SESSION_REFRESH_TOKEN_KEY) ?? ""
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null
 }
 
 function isAuthRole(value: unknown): value is AuthRole {
-  return value === "pasien" || value === "staf" || value === "dokter"
+  return (
+    value === "pasien" ||
+    value === "staf" ||
+    value === "dokter" ||
+    value === "admin"
+  )
 }
 
 function parseAuthSession(payload: unknown): AuthSession | null {
@@ -49,6 +59,9 @@ function parseAuthSession(payload: unknown): AuthSession | null {
 
   return {
     sessionToken: payload.data.sessionToken,
+    ...(typeof payload.data.refreshToken === "string"
+      ? { refreshToken: payload.data.refreshToken }
+      : {}),
     user: {
       id: user.id,
       identifier: user.identifier,
@@ -59,16 +72,58 @@ function parseAuthSession(payload: unknown): AuthSession | null {
   }
 }
 
-function authHeaders(): HeadersInit {
-  return authToken
-    ? { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` }
-    : { "Content-Type": "application/json" }
+function storeSession(session: AuthSession): void {
+  authToken = session.sessionToken
+  refreshToken = session.refreshToken ?? ""
+  window.sessionStorage.setItem(SESSION_STORAGE_KEY, authToken)
+  if (refreshToken) {
+    window.sessionStorage.setItem(SESSION_REFRESH_TOKEN_KEY, refreshToken)
+  } else {
+    window.sessionStorage.removeItem(SESSION_REFRESH_TOKEN_KEY)
+  }
+}
+
+function clearStoredSession(): void {
+  authToken = ""
+  refreshToken = ""
+  window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+  window.sessionStorage.removeItem(SESSION_REFRESH_TOKEN_KEY)
+}
+
+function authHeaders(headers?: HeadersInit): Headers {
+  const result = new Headers(headers)
+  if (!result.has("Content-Type")) {
+    result.set("Content-Type", "application/json")
+  }
+  if (authToken) result.set("Authorization", `Bearer ${authToken}`)
+  if (refreshToken) result.set("X-Refresh-Token", refreshToken)
+  return result
+}
+
+async function authenticatedFetch(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+): Promise<Response> {
+  const response = await fetch(input, {
+    ...init,
+    headers: authHeaders(init.headers),
+  })
+  const rotatedToken = response.headers.get("X-Auth-Token")
+  const rotatedRefreshToken = response.headers.get("X-Auth-Refresh-Token")
+  if (rotatedToken) {
+    authToken = rotatedToken
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, authToken)
+  }
+  if (rotatedRefreshToken) {
+    refreshToken = rotatedRefreshToken
+    window.sessionStorage.setItem(SESSION_REFRESH_TOKEN_KEY, refreshToken)
+  }
+  return response
 }
 
 function expireSession(): void {
   if (!authToken) return
-  authToken = ""
-  window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+  clearStoredSession()
   window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
 }
 
@@ -200,8 +255,7 @@ export const api = {
     if (!session) {
       throw new Error("Respons autentikasi tidak berisi data akun yang valid.")
     }
-    authToken = session.sessionToken
-    window.sessionStorage.setItem(SESSION_STORAGE_KEY, authToken)
+    storeSession(session)
     return session
   },
 
@@ -224,25 +278,49 @@ export const api = {
     if (!session) {
       throw new Error("Respons pendaftaran tidak berisi data akun yang valid.")
     }
-    authToken = session.sessionToken
-    window.sessionStorage.setItem(SESSION_STORAGE_KEY, authToken)
+    storeSession(session)
     return session
+  },
+
+  async createManagedAccount(account: {
+    identifier: string
+    authEmail: string
+    name: string
+    whatsapp: string
+    password: string
+    role: "staf" | "dokter"
+    poly?: string
+  }): Promise<void> {
+    let response: Response
+    try {
+      response = await authenticatedFetch(`${API_BASE_URL}/accounts`, {
+        method: "POST",
+        body: JSON.stringify(account),
+      })
+    } catch {
+      throw new Error("Tidak dapat terhubung ke server autentikasi. Coba lagi.")
+    }
+
+    if (!response.ok) {
+      throw await responseError(response, "Gagal membuat akun.")
+    }
+    const payload: unknown = await response.json()
+    if (!isRecord(payload) || payload.success !== true) {
+      throw new Error("Server tidak mengonfirmasi pembuatan akun.")
+    }
   },
 
   async restoreSession(): Promise<AuthSession | null> {
     if (!authToken) return null
     try {
-      const response = await fetch(`${API_BASE_URL}/session`, {
-        headers: { Authorization: `Bearer ${authToken}` },
-      })
+      const response = await authenticatedFetch(`${API_BASE_URL}/session`)
       if (!response.ok) throw await responseError(response, "Sesi telah berakhir.")
       const session = parseAuthSession(await response.json())
       if (!session) throw new Error("Data sesi tidak valid.")
-      authToken = session.sessionToken
+      storeSession(session)
       return session
     } catch {
-      authToken = ""
-      window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+      clearStoredSession()
       return null
     }
   },
@@ -250,16 +328,14 @@ export const api = {
   async logout(): Promise<void> {
     try {
       if (authToken) {
-        await fetch(`${API_BASE_URL}/logout`, {
+        await authenticatedFetch(`${API_BASE_URL}/logout`, {
           method: "POST",
-          headers: { Authorization: `Bearer ${authToken}` },
         })
       }
     } catch (error) {
       console.warn("Logout server tidak terjangkau; token lokal tetap dihapus.", error)
     } finally {
-      authToken = ""
-      window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+      clearStoredSession()
     }
   },
 
@@ -320,9 +396,8 @@ export const api = {
   }> {
     let response: Response
     try {
-      response = await fetch(
+      response = await authenticatedFetch(
         `${API_BASE_URL}/queues${authToken ? "" : "/public"}`,
-        authToken ? { headers: { Authorization: `Bearer ${authToken}` } } : {},
       )
     } catch {
       return { data: getLocalQueues(), source: "local" }
@@ -353,9 +428,8 @@ export const api = {
   }): Promise<Entry> {
     let response: Response | null = null
     try {
-      response = await fetch(`${API_BASE_URL}/queues/register`, {
+      response = await authenticatedFetch(`${API_BASE_URL}/queues/register`, {
         method: "POST",
-        headers: authHeaders(),
         body: JSON.stringify(payload),
       })
     } catch {
@@ -409,9 +483,8 @@ export const api = {
   async callNext(polyCode?: string): Promise<Entry | null> {
     let response: Response | null = null
     try {
-      response = await fetch(`${API_BASE_URL}/queues/call-next`, {
+      response = await authenticatedFetch(`${API_BASE_URL}/queues/call-next`, {
         method: "POST",
-        headers: authHeaders(),
         body: JSON.stringify({ polyCode }),
       })
     } catch {
@@ -465,9 +538,8 @@ export const api = {
   ): Promise<void> {
     let response: Response | null = null
     try {
-      response = await fetch(`${API_BASE_URL}/queues/${id}/status`, {
+      response = await authenticatedFetch(`${API_BASE_URL}/queues/${id}/status`, {
         method: "PATCH",
-        headers: authHeaders(),
         body: JSON.stringify({ status }),
       })
     } catch {
@@ -502,9 +574,8 @@ export const api = {
   ): Promise<Entry> {
     let response: Response | null = null
     try {
-      response = await fetch(`${API_BASE_URL}/queues/${id}/validate`, {
+      response = await authenticatedFetch(`${API_BASE_URL}/queues/${id}/validate`, {
         method: "PATCH",
-        headers: authHeaders(),
         body: JSON.stringify(payload),
       })
     } catch {
@@ -564,9 +635,8 @@ export const api = {
   async resetQueues(): Promise<Entry[]> {
     let response: Response
     try {
-      response = await fetch(`${API_BASE_URL}/queues/reset`, {
+      response = await authenticatedFetch(`${API_BASE_URL}/queues/reset`, {
         method: "POST",
-        headers: authHeaders(),
       })
     } catch {
       saveLocalQueues([])

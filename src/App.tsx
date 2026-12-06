@@ -32,6 +32,11 @@ const DoctorView = lazy(() =>
     default: module.DoctorView,
   })),
 )
+const AdminView = lazy(() =>
+  import("./views/AdminView").then((module) => ({
+    default: module.AdminView,
+  })),
+)
 
 function ViewLoading() {
   return (
@@ -48,18 +53,21 @@ const roleMap: Record<AuthRole, Role> = {
   pasien: "patient",
   staf: "staff",
   dokter: "doctor",
+  admin: "admin",
 }
 
 const dashboardPaths: Record<AuthRole, string> = {
   pasien: "/dashboard-pasien",
   staf: "/dashboard-loket",
   dokter: "/dashboard-dokter",
+  admin: "/dashboard-admin",
 }
 
 const pathRoles: Record<string, AuthRole> = {
   "/dashboard-pasien": "pasien",
   "/dashboard-loket": "staf",
   "/dashboard-dokter": "dokter",
+  "/dashboard-admin": "admin",
 }
 
 const SESSION_EXPIRED_EVENT = "nayaka:session-expired"
@@ -85,6 +93,12 @@ const dashboardVisuals: Record<
     welcomeTitle: "Panel Pemeriksaan Dokter — 3 Poli Layanan",
     welcomeDescription:
       "Kelola pemanggilan pasien secara terpisah untuk Poli Umum, Poli Gigi, dan Poli Anak.",
+  },
+  admin: {
+    backgroundImage: "/images/bg-staf.jpg",
+    welcomeTitle: "Administrasi Akun Klinik",
+    welcomeDescription:
+      "Buat dan kelola akun petugas loket serta dokter yang berwenang menggunakan sistem.",
   },
   system: {
     backgroundImage: "/images/bg-dokter.jpg",
@@ -235,23 +249,26 @@ export default function App() {
       if (active) healthTimer = window.setTimeout(pollHealth, 15000)
     }
 
-    const unsubscribe = api.subscribeRealtime(
-      () => {
-        void loadQueues()
-      },
-      (connected) => {
-        const wasConnected = realtimeConnected
-        realtimeConnected = connected
-        if (connected) {
-          clearQueuePoll()
-        } else if (wasConnected) {
-          clearQueuePoll()
-          void pollQueues()
-        }
-      },
-    )
+    const unsubscribe =
+      role === "admin"
+        ? () => {}
+        : api.subscribeRealtime(
+            () => {
+              void loadQueues()
+            },
+            (connected) => {
+              const wasConnected = realtimeConnected
+              realtimeConnected = connected
+              if (connected) {
+                clearQueuePoll()
+              } else if (wasConnected) {
+                clearQueuePoll()
+                void pollQueues()
+              }
+            },
+          )
 
-    void pollQueues(true)
+    if (role !== "admin") void pollQueues(true)
     void pollHealth()
 
     return () => {
@@ -260,7 +277,7 @@ export default function App() {
       if (healthTimer !== undefined) window.clearTimeout(healthTimer)
       unsubscribe()
     }
-  }, [authReady, authSession, checkHealth, loadQueues])
+  }, [authReady, authSession, checkHealth, loadQueues, role])
 
   // Pendaftaran antrean baru (Online atau Walk-in)
   const handleRegister = async (payload: {
@@ -366,6 +383,7 @@ export default function App() {
     patient: "Pasien",
     staff: "Petugas Loket",
     doctor: "Dokter",
+    admin: "Admin",
     system: "Monitor Layar TV",
   }
 
@@ -435,6 +453,8 @@ export default function App() {
             onUpdateStatus={handleUpdateQueueStatus}
           />
         )}
+
+        {role === "admin" && <AdminView />}
       </Suspense>
     </Shell>
   )

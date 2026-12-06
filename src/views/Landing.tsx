@@ -65,6 +65,7 @@ export function Landing({
         pasien: "Dashboard Pasien",
         staf: "Dashboard Loket",
         dokter: "Dashboard Dokter",
+        admin: "Dashboard Admin",
       }[sessionRole]
     : ""
   const handlePrimaryAction = () => {
@@ -147,7 +148,7 @@ export function Landing({
         </div>
       </header>
 
-      <section className="relative overflow-hidden bg-linear-to-br from-emerald-50 via-white to-teal-50/70">
+      <section className="relative w-full max-w-full overflow-hidden bg-linear-to-br from-emerald-50 via-white to-teal-50/70">
         <div className="pointer-events-none absolute -right-36 -top-32 size-112 rounded-full bg-emerald-200/30 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-48 -left-28 size-112 rounded-full bg-teal-100/60 blur-3xl" />
         <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-4 py-14 sm:px-6 sm:py-20 lg:grid-cols-[1.02fr_0.98fr] lg:gap-16 lg:px-8 lg:py-24">
@@ -200,14 +201,14 @@ export function Landing({
 
           <div className="relative mx-auto w-full max-w-140 lg:ml-auto">
             <div className="absolute -inset-4 rounded-4xl bg-emerald-200/50 blur-2xl" />
-            <div className="relative h-97.5 overflow-hidden rounded-[1.75rem] border border-white shadow-2xl shadow-emerald-950/15 sm:h-117.5">
+            <div className="relative min-h-97.5 overflow-hidden rounded-[1.75rem] border border-white shadow-2xl shadow-emerald-950/15 sm:min-h-117.5">
               <img
                 src="/images/gedung-nayaka.jpg"
                 alt="Gedung Klinik Nayaka Husada"
                 className="absolute inset-0 size-full object-cover"
               />
               <div className="absolute inset-0 bg-linear-to-t from-slate-950/75 via-slate-950/10 to-slate-950/20" />
-              <div className="absolute left-4 right-4 top-4 flex items-start justify-between gap-3 sm:left-6 sm:right-6 sm:top-6">
+              <div className="absolute left-4 right-4 top-4 flex flex-wrap items-start justify-between gap-2 sm:left-6 sm:right-6 sm:top-6">
                 <div className="inline-flex items-center gap-2 rounded-full border border-white/30 bg-slate-950/35 px-3 py-2 text-xs font-semibold text-white backdrop-blur-md">
                   <span className="relative flex size-2">
                     <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-300 opacity-70" />

@@ -25,7 +25,28 @@ SET name = EXCLUDED.name,
     doctor = EXCLUDED.doctor,
     room = EXCLUDED.room;
 
--- 2. Buat Tabel Antrean (Queues)
+-- 2. Profil akun aplikasi; kredensial tetap dikelola oleh Supabase Auth.
+CREATE TABLE IF NOT EXISTS public.account_profiles (
+    auth_user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    identifier VARCHAR(254) NOT NULL UNIQUE,
+    auth_email VARCHAR(254) NOT NULL UNIQUE,
+    name VARCHAR(120) NOT NULL,
+    whatsapp VARCHAR(20) NOT NULL,
+    role VARCHAR(20) NOT NULL CHECK (role IN ('admin', 'staf', 'dokter')),
+    poly VARCHAR(50),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    CONSTRAINT account_profiles_doctor_poly_check
+        CHECK (
+            (role = 'dokter' AND poly IN ('Umum', 'Gigi', 'Anak'))
+            OR (role <> 'dokter' AND poly IS NULL)
+        )
+);
+
+ALTER TABLE public.account_profiles ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.account_profiles FROM anon, authenticated;
+GRANT ALL ON TABLE public.account_profiles TO service_role;
+
+-- 3. Buat Tabel Antrean (Queues)
 CREATE TABLE IF NOT EXISTS public.queues (
     id BIGSERIAL PRIMARY KEY,
     ticket VARCHAR(20),
@@ -48,7 +69,7 @@ CREATE INDEX IF NOT EXISTS idx_queues_status ON public.queues(status);
 CREATE INDEX IF NOT EXISTS idx_queues_created_at ON public.queues(created_at);
 CREATE INDEX IF NOT EXISTS idx_queues_poly_code ON public.queues(poly_code);
 
--- 3. Aktifkan Row Level Security (RLS)
+-- 4. Aktifkan Row Level Security (RLS)
 ALTER TABLE public.polies ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.queues ENABLE ROW LEVEL SECURITY;
 
@@ -65,11 +86,11 @@ FOR ALL
 USING (true) 
 WITH CHECK (true);
 
--- 4. Aktifkan Supabase Realtime pada tabel queues
+-- 5. Aktifkan Supabase Realtime pada tabel queues
 -- (Memungkinkan monitor TV dan HP pasien menerima live update secara instan tanpa refresh)
 ALTER PUBLICATION supabase_realtime ADD TABLE public.queues;
 
--- 5. Seed Data Awal untuk Demo/Pengujian
+-- 6. Seed Data Awal untuk Demo/Pengujian
 INSERT INTO public.queues (ticket, name, nik, phone, poly, poly_code, cat, channel, priority, status)
 VALUES
     ('A-012', 'Budi Santoso', '3171234567890001', '081234567890', 'Umum', 'A', 'JKN', 'Online', false, 'Dipanggil'),
